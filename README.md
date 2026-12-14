@@ -1,18 +1,29 @@
-# Dyno — Global Real-Time Chat
+# Syroo — Global, DM & Group Real-Time Chat
 
-**Dyno** is a pure black-and-white (`#000000` / `#ffffff`), multi-user global chat web application built with **React, Vite, TypeScript, Supabase, and Vercel Serverless Functions**.
+**Syroo** is a pure monochrome black-and-white (`#000000` / `#ffffff`) real-time messaging platform featuring **Global Chat**, **Direct Messages by `@username`**, **WhatsApp-style Group Chats**, **Admin Account Approval**, and a dedicated **Admin Console** (`/admin`) built with **React, Vite, TypeScript, Supabase, and Vercel Serverless Functions**.
 
 ---
 
 ## Features
 
-- **Monochrome Black & White Theme** — Pure `#000000` canvas with crisp `#ffffff` surfaces, contrast-tuned message bubbles, and custom black-and-white Dyno branding.
-- **Sign Up & Sign In (Username or Email)** — Users create an account with full name, unique username, email, and password, and can sign in using **either their username or email** plus password.
-- **Single Global Chat Room** — Every authenticated member joins one shared global chat with live presence, online member directory, multi-user typing indicators, sender avatars, replies, emoji reactions, media sharing (images, GIFs, videos, voice notes, files), and interactive multiplayer mini-games (`/rps`, `/ttt`, `/chess`, `/leaderboard`).
-- **First-User-Only Admin Panel** — The very first registered user is atomically granted `is_admin = true` at the database level. Only this founder account sees the Admin Panel (member mute/unmute, ban/unban, clear chat, storage overview, and Discord archive backup).
-- **User Profile & Account Settings** — Every user can update their profile picture (upload or URL), display name, username, email address, and password directly inside the app.
-- **Video Call ("Coming soon")** — Displayed in the header as a disabled **Coming soon** control.
-- **Full Serverless Vercel Architecture** — Static Vite SPA + zero-config Vercel Serverless API routes (`/api/*`) including native Discord backup for messages, images, GIFs, videos, audio, and files.
+- **Monochrome Black & White Design** — Pure `#000000` canvas, crisp `#ffffff` surfaces, subtle hairline dividers, live `#22c55e` online indicators, and custom Syroo branding & favicon.
+- **Global Chat, Personal DMs & WhatsApp-Style Groups**
+  - **Global Chat** pinned at the top for everyone in the workspace.
+  - **Direct Messages** started by searching or typing any approved member's `@username`.
+  - **Group Chats** with custom group names, member picker, group info drawer, member management, and leave-group controls.
+- **Responsive Desktop & Mobile Experience**
+  - **Desktop (`md+`)** — Split-pane layout with a persistent left conversation sidebar (filter by All / DMs / Groups, search conversations, start a DM, or create a group) paired with the live message thread.
+  - **Mobile** — Dedicated Chats & People screens with a fixed bottom navigation bar (`Chats`, `People`, `Admin`, `Settings`) and full-screen conversation threads with a Back header.
+- **Account Approval Workflow (No Time PIN)**
+  - Direct Sign In & Create Account flow using **username or email** + password (no HHMM time PIN step) with an updated auth loading skeleton.
+  - The **first registered account** is atomically granted `is_admin = true` and `approval_status = 'approved'` at the database level.
+  - Every subsequent signup enters **`pending`** status and sees the **Waiting for Admin Approval** screen until an admin approves or rejects the account.
+- **Fully Visible 1st Admin** — The founder/admin account is completely visible to every approved member across online counts, member directory, typing indicators, last active status, profile cards, and message read receipts ("Seen").
+- **Dedicated Admin Console (`/admin`)** — Full-page administration dashboard for managing pending account approvals (`Pending` / `Approved` / `Rejected`), muting/unmuting or banning/unbanning members, monitoring live online members, and clearing chat/storage.
+- **Rich Messaging & Mini-Games** — Real-time presence, read receipts, replies, edit history, emoji reactions, media sharing (images, GIFs, stickers, videos, voice notes, documents, view-once & spoiler media), and multiplayer mini-games (`/rps`, `/ttt`, `/chess`, `/leaderboard`).
+- **Syroo AI & Video Calls ("Coming soon")** — Both **Syroo AI** (header button, slash commands, and `@ai` / `@ai-image` mentions) and **Video Calls** display a clean **Coming soon** status until enabled.
+- **User Profile & Account Settings (`/settings`)** — Update avatar (upload or URL), display name, username, email, and password in-app.
+- **Full Serverless Vercel Architecture** — Static Vite SPA + Vercel Serverless API routes (`/api/*`) including silent real-time Discord backups and Supabase keepalive pings.
 
 ---
 
@@ -21,140 +32,121 @@
 1. Create a new project at [supabase.com](https://supabase.com).
 2. **Automatic Migrations on Vercel Deploy (Recommended):**
    - In Supabase Dashboard -> **Connect** -> **Session Pooler** (port `5432`), copy the PostgreSQL URI and add it as `DATABASE_URL` in **Vercel -> Settings -> Environment Variables**.
-   - Every Vercel deploy runs `npm run build`, which automatically applies any pending SQL files in `supabase/migrations/` (tracked in `public._dyno_migrations`) before building the app.
-   - *(Alternatively, you can run `supabase/migrations/20260815000000_dyno_multiuser.sql`, `20260816000000_keepalive_pings.sql`, and `20260817000000_auto_confirm_signup.sql` manually in the Supabase SQL Editor.)*
-   
-   This migration creates:
-   - `public.profiles` with an atomic advisory-lock trigger so **only the 1st signed-up user** receives `is_admin = true` (and prevents any client from elevating `is_admin`).
+   - Every Vercel deploy runs `npm run build`, which automatically applies all pending SQL files in `supabase/migrations/` before building the app.
+   - *(Alternatively, run the SQL files in `supabase/migrations/` in chronological order—ending with `20260820000000_syroo_conversations_and_approvals.sql`—directly in the Supabase SQL Editor.)*
+
+   Key database capabilities provisioned by the migrations:
+   - `public.profiles` with an atomic advisory-lock trigger so **only the 1st signed-up user** receives `is_admin = true` and `approval_status = 'approved'`, while all later signups default to `approval_status = 'pending'`.
+   - Row-level security (RLS) blocking pending/rejected accounts from reading or writing chat data, restricting DM/group threads to participants, and ensuring only verified admins can approve/reject/moderate accounts.
+   - `public.conversations`, `public.conversation_members`, and `messages.conversation_id` supporting Global Chat, deterministic 1:1 DMs, and Groups.
+   - `public.chat_read_receipts` for live seen status across users (including the 1st Admin).
    - `public.resolve_login_email(identifier text)` RPC enabling login via **username or email**.
-   - Automatic email sync trigger (`handle_user_email_updated`) when a user updates their email in Profile Settings.
-   - Storage buckets: `avatars`, `chat-images`, and `chat-files` with authenticated upload/read policies.
+   - Storage buckets: `avatars`, `chat-images`, and `chat-files`.
 3. In **Database -> Replication**, ensure Realtime is enabled for:
    - `messages`
    - `message_reactions`
+   - `conversations`
+   - `conversation_members`
+   - `chat_read_receipts`
    - `profiles`
+   - `user_presence`
    - `game_sessions`
    - `game_scores`
    - `mute_status`
    - `banned_users`
-4. In **Authentication -> Providers -> Email**, keep Email/Password enabled and toggle **Confirm email** **OFF** (or run `20260817000000_auto_confirm_signup.sql` / set `SUPABASE_SERVICE_ROLE_KEY` on Vercel) so users sign in immediately on sign-up without email verification.
-5. Copy your **Project URL** and **anon public key** from **Settings -> API**.
+4. In **Authentication -> Providers -> Email**, keep Email/Password enabled and toggle **Confirm email** **OFF** (or set `SUPABASE_SERVICE_ROLE_KEY` on Vercel so `/api/signup` auto-confirms users) so new signups land straight on the Approval screen.
+5. Copy your **Project URL** and **anon / publishable key** from **Settings -> API**.
 
 ---
 
-## 2. Discord Backup Setup Guide (Messages, Images, Videos, Audio & Files)
+## 2. Environment Variables
 
-Dyno includes a built-in **Vercel Serverless Discord Backup API** (`/api/discord-backup`) that automatically backs up every new message and attachment in real time, and lets the Admin trigger a full historical archive backup at any time.
+Copy `.env.example` to `.env` and fill in your values:
 
-### What Gets Backed Up
-- **Text messages** (sender name, `@username`, timestamp, reply context, and message content)
-- **Images & GIFs** (downloaded from storage and uploaded natively as Discord image attachments)
-- **Videos** (uploaded natively as playable Discord video attachments up to 24 MB; larger videos automatically include a rich embed + direct download link)
-- **Voice notes & Audio** (uploaded natively as playable Discord audio attachments)
-- **Documents & Files** (PDFs, ZIPs, code, spreadsheets, etc. uploaded natively as Discord file attachments)
+```env
+# --- Supabase (Required for live database, auth & realtime) ---
+VITE_SUPABASE_URL=https://your-project-id.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=your_supabase_anon_or_publishable_key
+VITE_SUPABASE_PROJECT_ID=your-project-id
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+DATABASE_URL=postgresql://postgres:your_password@db.your-project-id.supabase.co:5432/postgres
 
-### Step-by-Step Discord Webhook Configuration
+# --- Chat & Media (Optional) ---
+VITE_CHAT_SECRET=
+VITE_GIPHY_API_KEY=
 
-1. **Create a Discord Server (or use an existing private server)**
-   - In Discord, click **+** on the left sidebar -> **Create My Own** -> **For me and my friends** -> name it e.g. `Dyno Backups`.
+# --- Discord Backup Webhooks (Optional, Server-Side Only) ---
+DISCORD_WEBHOOK_URL=
+DISCORD_IMAGES_WEBHOOK_URL=
+DISCORD_VIDEOS_WEBHOOK_URL=
+DISCORD_AUDIO_WEBHOOK_URL=
+DISCORD_FILES_WEBHOOK_URL=
 
-2. **Create Backup Channel(s)**
-   - **Minimum setup (1 channel):** Create a text channel called `#dyno-backup`. All messages, images, videos, voice notes, MP3 audio, and files will be backed up here.
-   - **Recommended split-channel setup:** Create separate channels so every media type has its own clean feed alongside the main chat channel:
-     - `#chat-backup` — all messages + master feed (`DISCORD_WEBHOOK_URL`)
-     - `#images-backup` — photos, GIFs & stickers (`DISCORD_IMAGES_WEBHOOK_URL`)
-     - `#videos-backup` — videos (`DISCORD_VIDEOS_WEBHOOK_URL`)
-     - `#voice-backup` — voice messages, MP3s & audio files (`DISCORD_AUDIO_WEBHOOK_URL`)
-     - `#files-backup` — PDFs, ZIPs, documents & other files (`DISCORD_FILES_WEBHOOK_URL`)
+# --- Keepalive & Future AI Endpoints (Optional, Server-Side Only) ---
+PING_SECRET=
+GROQ_API_KEY=
+GEMINI_API_KEY=
+```
 
-3. **Create Webhook URL(s)**
-   - Hover over each backup channel and click the **Edit Channel** (gear) icon.
-   - Go to **Integrations** -> **Webhooks** -> **New Webhook**.
-   - Name it (e.g. `Dyno Voice Backup`) and click **Copy Webhook URL**.
-   - Repeat for each channel you want enabled.
-
-4. **Add Environment Variables (Server-Side Only)**
-   Add the copied webhook URL(s) to your `.env` (local) and **Vercel Project Settings -> Environment Variables** (production):
-
-   ```bash
-   # Primary channel — receives all chat messages & media
-   DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/YOUR_ID/YOUR_TOKEN
-
-   # Separate dedicated channels by media type
-   DISCORD_IMAGES_WEBHOOK_URL=https://discord.com/api/webhooks/...
-   DISCORD_VIDEOS_WEBHOOK_URL=https://discord.com/api/webhooks/...
-   DISCORD_AUDIO_WEBHOOK_URL=https://discord.com/api/webhooks/...
-   DISCORD_FILES_WEBHOOK_URL=https://discord.com/api/webhooks/...
-   ```
-
-   > **Security Note:** Never prefix your Discord webhook URLs with `VITE_`. Keeping them as server-only variables (`DISCORD_WEBHOOK_URL`, etc.) ensures they are never exposed in the browser bundle. Every request to `/api/discord-backup` also verifies the caller's Supabase JWT before forwarding anything to Discord.
-
-5. **Automatic Silent Real-Time Backup**
-   - Discord backup runs **100% automatically in the background** with no button or indicator in the Admin Panel. Every text message, image, GIF, sticker, video, voice note/MP3, file, and AI response sent in Dyno is immediately backed up to your configured Discord channels as native attachments.
+> **Local Preview Mode:** If `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are left blank, Syroo automatically runs in an offline browser preview mode (`localStorage`) pre-populated with a demo founder account, members, pending signup request, and conversations so you can explore the full UI immediately.
 
 ---
 
-## 3. Deploying Serverless on Vercel
+## 3. Discord Backup Setup (Optional)
 
-Dyno is pre-configured in `vercel.json` for zero-config full serverless deployment:
-- **Build Command:** `npm run build`
+Syroo includes a serverless Discord Backup API (`/api/discord-backup`) that silently backs up new messages and attachments in real time.
+
+1. Create a private Discord server and one or more backup channels (a single `#syroo-backup` channel via `DISCORD_WEBHOOK_URL`, or split channels by media type using `DISCORD_IMAGES_WEBHOOK_URL`, `DISCORD_VIDEOS_WEBHOOK_URL`, `DISCORD_AUDIO_WEBHOOK_URL`, and `DISCORD_FILES_WEBHOOK_URL`).
+2. In each channel, go to **Edit Channel -> Integrations -> Webhooks -> New Webhook** and copy the Webhook URL.
+3. Add the webhook URLs as server-side environment variables (never prefix them with `VITE_`). Every request to `/api/discord-backup` validates the caller's Supabase JWT before forwarding data to Discord.
+
+---
+
+## 4. Deploying on Vercel
+
+Syroo is pre-configured in `vercel.json`:
+- **Build Command:** `npm run build` (runs pending migrations via `scripts/migrate.mjs` when `DATABASE_URL` is set, then builds the Vite SPA)
 - **Output Directory:** `dist/public`
-- **API Routes:** `/api/discord-backup`, `/api/ai-reply`, `/api/ai-image`, `/api/pinterest-preview` run automatically as Vercel Serverless Functions.
-- **SPA Routing:** Non-API paths rewrite cleanly to `/index.html`.
+- **Serverless API Routes:** `/api/signup`, `/api/discord-backup`, `/api/ping`, `/api/pinterest-preview`
 
 ### Deploy Steps
 1. Push this repository to GitHub, GitLab, or Bitbucket.
-2. Go to [vercel.com/new](https://vercel.com/new) and import the repository.
-3. Add the environment variables below under **Settings -> Environment Variables**:
-
-| Variable | Required | Scope | Description |
-| --- | --- | --- | --- |
-| `VITE_SUPABASE_URL` | Yes | Client & Server | Your Supabase project URL (`https://xxxx.supabase.co`) |
-| `VITE_SUPABASE_PUBLISHABLE_KEY` | Yes | Client & Server | Your Supabase `anon` public API key |
-| `DATABASE_URL` | Recommended | Build / Server only | Supabase **Session Pooler** Postgres URI (port `5432`) to auto-run SQL migrations on every Vercel deploy |
-| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server only | Enables zero-verification instant sign-up via `/api/signup` even if Confirm Email is ON in Supabase |
-| `DISCORD_WEBHOOK_URL` | Recommended | Server only | Primary Discord Webhook URL for backing up all messages & media |
-| `DISCORD_IMAGES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for image/GIF/sticker backups |
-| `DISCORD_VIDEOS_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for video backups |
-| `DISCORD_AUDIO_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for voice messages, MP3 & audio backups |
-| `DISCORD_FILES_WEBHOOK_URL` | Optional | Server only | Dedicated Discord Webhook URL for PDF, ZIP & document backups |
-| `VITE_GIPHY_API_KEY` | Optional | Client | Enables GIF & Sticker search in the emoji picker |
-| `GROQ_API_KEY` / `OPENAI_API_KEY` | Optional | Server only | Enables `@ai` replies in `/api/ai-reply` |
-| `HF_API_KEY` | Optional | Server only | Enables `@ai-image` generation in `/api/ai-image` |
-| `PING_SECRET` | Optional | Server only | Optional token required on `/api/ping?token=...` for UptimeRobot |
-
-4. Click **Deploy**. Your Dyno instance will be live globally on Vercel's serverless infrastructure.
+2. Import the repository at [vercel.com/new](https://vercel.com/new).
+3. Configure the environment variables listed in Section 2 under **Settings -> Environment Variables**.
+4. Click **Deploy**.
 
 ---
 
-## 4. Local Development
+## 5. Local Development & Verification
 
 ```bash
 # 1. Install dependencies
 npm install
 
-# 2. Copy environment template and fill in your Supabase & Discord values
+# 2. Copy environment template
 cp .env.example .env
 
-# 3. Start the local dev server (includes /api/* middleware on port 3000)
+# 3. Start the dev server on port 3000
 npm run dev
+
+# 4. Typecheck / lint
+npm run lint
+
+# 5. Run unit tests for chat, DM, group & approval logic
+npx tsx --test src/lib/chatLogic.test.ts
 ```
 
-Open `http://localhost:3000`, create the first account (which automatically becomes the sole Admin), and start chatting.
+Open `http://localhost:3000`. The first account created becomes the sole Admin with access to `/admin`; subsequent accounts await approval in `/admin`.
 
 ---
 
-## 5. Keep Supabase Alive with UptimeRobot (`/api/ping`)
+## 6. Keep Supabase Alive with UptimeRobot (`/api/ping`)
 
-Supabase free-tier projects pause after 7 days of database inactivity. Dyno includes a dedicated serverless endpoint (`/api/ping`) backed by `public.keepalive_pings` that records each ping and **automatically deletes older rows so only the 10 most recent pings stay in the table**.
+Supabase free-tier projects pause after 7 days of inactivity. Syroo includes `/api/ping`, backed by `public.keepalive_pings`, which logs each ping and automatically keeps only the 10 newest rows.
 
-### Setup Steps
-1. Run `supabase/migrations/20260816000000_keepalive_pings.sql` in your Supabase SQL Editor.
-2. Go to [uptimerobot.com](https://uptimerobot.com) -> **Add New Monitor**:
+1. Ensure `supabase/migrations/20260816000000_keepalive_pings.sql` has been applied.
+2. In [uptimerobot.com](https://uptimerobot.com) -> **Add New Monitor**:
    - **Monitor Type:** `HTTP(s)`
-   - **Friendly Name:** `Dyno Supabase Keep-Alive`
-   - **URL:**
-     - Default: `https://YOUR-VERCEL-DOMAIN.vercel.app/api/ping`
-     - With optional `PING_SECRET` set on Vercel: `https://YOUR-VERCEL-DOMAIN.vercel.app/api/ping?token=YOUR_PING_SECRET`
-   - **Monitoring Interval:** `5 minutes` (or up to `24 hours`)
-3. Save the monitor. Each ping writes 1 row into `keepalive_pings`, fires the database trim trigger to keep strictly the newest 10 rows, and returns `200 OK` with `{ "ok": true, "status": "alive", "rows_kept": ... }`.
+   - **Friendly Name:** `Syroo Supabase Keep-Alive`
+   - **URL:** `https://YOUR-DOMAIN.vercel.app/api/ping` (or `https://YOUR-DOMAIN.vercel.app/api/ping?token=YOUR_PING_SECRET` when `PING_SECRET` is configured)
+   - **Interval:** `5 minutes` (or up to `24 hours`)
