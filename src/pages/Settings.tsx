@@ -9,6 +9,7 @@ import BannedPage from "@/components/BannedPage";
 import PendingApprovalPage from "@/components/PendingApprovalPage";
 import { SettingsSkeleton } from "@/components/ChatSkeleton";
 import { isApprovedProfile } from "@/lib/chatLogic";
+import { PWAInstallCard } from "@/components/pwa/PWAInstallCard";
 import {
   ArrowLeft,
   Camera,
@@ -29,12 +30,13 @@ import {
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
 
-type SettingsSection = "profile" | "email" | "security";
+type SettingsSection = "profile" | "email" | "security" | "app";
 
 const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
   { id: "profile", label: "Public Profile" },
   { id: "email", label: "Email Address" },
   { id: "security", label: "Password & Security" },
+  { id: "app", label: "Install App" },
 ];
 
 const Settings = () => {
@@ -486,11 +488,12 @@ const Settings = () => {
 
       {/* Mobile Section Tabs */}
       <div className="md:hidden shrink-0 border-b border-white/10 bg-[#050505] px-3 py-2 z-20">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
           {([
             { id: "profile", label: "Profile" },
             { id: "email", label: "Email" },
             { id: "security", label: "Security" },
+            { id: "app", label: "App" },
           ] as const).map((item) => {
             const active = activeSection === item.id;
             return (
@@ -939,6 +942,17 @@ const Settings = () => {
                   </button>
                 </div>
               </form>
+            </section>
+
+            {/* Section 4: Install App (PWA) */}
+            <section id="settings-app" className="scroll-mt-20 pt-10 border-t border-white/10 space-y-5">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Install App</h2>
+                <p className="text-sm text-neutral-400 mt-1">
+                  Download Syroo to your phone or desktop as a standalone app.
+                </p>
+              </div>
+              <PWAInstallCard testId="settings-pwa-install-btn" showDownloadPageLink />
             </section>
 
             {/* Session / Sign Out Row */}

@@ -4,7 +4,7 @@
   "outputDirectory": "dist/public",
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|syroo-logo|dyno-logo|bg-pattern\\.svg|favicon|apple-touch-icon|robots\\.txt).*)",
+      "source": "/((?!api/|assets/|syroo-logo|dyno-logo|bg-pattern\\.svg|favicon|apple-touch-icon|pwa-|manifest\\.webmanifest|sw\\.js|registerSW\\.js|workbox-|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ]

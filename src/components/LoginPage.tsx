@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { getRandomAvatarUrl } from "@/lib/avatarApi";
 import { demoSignIn, demoSignUp } from "@/lib/demoStore";
-import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
+import { usePWAInstall } from "@/contexts/PWAContext";
+import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2, Download } from "lucide-react";
 
 interface LoginPageProps {
   onLogin: () => void;
@@ -11,6 +13,7 @@ interface LoginPageProps {
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 
 const LoginPage = ({ onLogin }: LoginPageProps) => {
+  const { isInstallable, isInstalled, install } = usePWAInstall();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
 
   // Sign In fields
@@ -492,6 +495,47 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
             </form>
           )}
         </div>
+
+        {/* Public PWA Install Strip (accessible without login) */}
+        {!isInstalled && (
+          <div className="mt-4 rounded-2xl border border-white/10 bg-[#0a0a0a]/90 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img
+                src="/pwa-192x192.png"
+                alt="Syroo"
+                className="w-8 h-8 rounded-lg border border-white/15 shrink-0"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">Get the Syroo App</p>
+                <p className="text-[11px] text-neutral-400 truncate">
+                  Install without signing in
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {isInstallable ? (
+                <button
+                  type="button"
+                  data-testid="auth-pwa-install-btn"
+                  onClick={() => void install()}
+                  className="h-8 px-3 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Install</span>
+                </button>
+              ) : (
+                <Link
+                  to="/download"
+                  data-testid="auth-download-app-link"
+                  className="h-8 px-3 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download</span>
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
