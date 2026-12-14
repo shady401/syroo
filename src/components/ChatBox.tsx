@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { TelegramIcon } from "@/components/icons/TelegramIcon";
 import { Chess } from "chess.js";
 import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
@@ -17,7 +17,7 @@ import {
   Mic, Square, Trash2, VolumeX,
   History, Video, Users,
   Eye, EyeOff, SmilePlus, Sparkles,
-  ArrowLeft, Globe, MessageSquare, Info,
+  ArrowLeft, Globe, MessageSquare, Info, ChevronDown,
 } from "lucide-react";
 
 // ─── Chat sub-modules ──────────────────────────────────────────────────────────
@@ -69,6 +69,10 @@ import {
   isApprovedProfile,
   isPendingProfile,
   isAiComingSoonTrigger,
+  getConversationKey,
+  getOpenConversationId,
+  computeUnreadCounts,
+  getConversationMembers,
 } from "@/lib/chatLogic";
 import {
   loadDemoStore,
@@ -132,11 +136,27 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, [onlineUserIds, profilesMap]);
 
   // ── Multi-conversation state (Global Chat, Personal DMs, Groups) ───────────
+  const location = useLocation();
   const [activeConversationId, setActiveConversationId] = useState<string>(GLOBAL_CONVERSATION_ID);
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [sidebarFilter, setSidebarFilter] = useState<ConversationFilter>("all");
   const [mobileView, setMobileView] = useState<"list" | "chat">("list");
-  const [mobileTab, setMobileTab] = useState<"chats" | "people">("chats");
+  const [mobileTab, setMobileTab] = useState<"chats" | "people">(() =>
+    new URLSearchParams(window.location.search).get("tab") === "people" ? "people" : "chats"
+  );
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true
+  );
+  const [lastSeenByConv, setLastSeenByConv] = useState<Record<string, number>>(() => {
+    try {
+      const raw = localStorage.getItem(`syroo_last_seen_v1_${profile.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed as Record<string, number>;
+      }
+    } catch { /* ignore */ }
+    return {};
+  });
   const [rawConversations, setRawConversations] = useState<ConversationRow[]>([]);
   const [rawConversationMembers, setRawConversationMembers] = useState<ConversationMemberRow[]>([]);
   const [showNewDm, setShowNewDm] = useState(false);
@@ -144,6 +164,42 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [showGroupInfo, setShowGroupInfo] = useState(false);
   const [showAiPopup, setShowAiPopup] = useState(false);
   const aiPopupRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mql = window.matchMedia("(min-width: 768px)");
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mql.matches);
+    mql.addEventListener("change", onChange);
+    return () => mql.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const tabParam = new URLSearchParams(location.search).get("tab");
+    if (tabParam === "people") {
+      setMobileTab("people");
+      setMobileView("list");
+    }
+  }, [location.search]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`syroo_last_seen_v1_${profile.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setLastSeenByConv(parsed as Record<string, number>);
+          return;
+        }
+      }
+    } catch { /* ignore */ }
+    setLastSeenByConv({});
+  }, [profile.id]);
+
+  const openConversationId = useMemo(
+    () => getOpenConversationId(activeConversationId, isDesktop, mobileView),
+    [activeConversationId, isDesktop, mobileView]
+  );
 
   const [typingUsers, setTypingUsers] = useState<Array<{ id: string; name: string }>>([]);
   const [mutedUsersSet, setMutedUsersSet] = useState<Set<string>>(new Set());
@@ -195,6 +251,57 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     [allMessages, activeConversationDbId]
   );
 
+  const unreadCountsByConv = useMemo(
+    () => computeUnreadCounts(allMessages, userId, lastSeenByConv, openConversationId),
+    [allMessages, userId, lastSeenByConv, openConversationId]
+  );
+
+  const markConversationSeen = useCallback(
+    (convId: string, latestMsg?: Message | null) => {
+      const latestMs = latestMsg ? new Date(latestMsg.created_at).getTime() : 0;
+      const markMs = Math.max(Date.now(), Number.isNaN(latestMs) ? 0 : latestMs);
+
+      setLastSeenByConv((prev) => {
+        if ((prev[convId] ?? 0) >= markMs) return prev;
+        const next = { ...prev, [convId]: markMs };
+        try {
+          localStorage.setItem(`syroo_last_seen_v1_${userId}`, JSON.stringify(next));
+        } catch { /* ignore */ }
+        return next;
+      });
+
+      if (isSupabaseConfigured && latestMsg && !latestMsg.id.startsWith("optimistic-")) {
+        (supabase.from("conversation_read_receipts" as any) as any)
+          .upsert(
+            {
+              conversation_key: convId,
+              user_id: userId,
+              last_seen_message_id: latestMsg.id,
+              last_seen_created_at: latestMsg.created_at,
+              seen_at: new Date(markMs).toISOString(),
+            },
+            { onConflict: "conversation_key,user_id" }
+          )
+          .then(() => {}, () => {});
+      }
+    },
+    [userId]
+  );
+
+  // Immediately clear unread count whenever a conversation is open or receives a message while open
+  useEffect(() => {
+    if (!openConversationId) return;
+    let latest: Message | null = null;
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      const m = allMessages[i];
+      if (getConversationKey(m.conversation_id) === openConversationId) {
+        latest = m;
+        break;
+      }
+    }
+    markConversationSeen(openConversationId, latest);
+  }, [openConversationId, allMessages, markConversationSeen]);
+
   const conversationItems = useMemo<ConversationItem[]>(() => {
     const membersByConv = new Map<string, string[]>();
     for (const cm of rawConversationMembers) {
@@ -237,7 +344,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       memberIds: visibleMembers.map((m) => m.id),
       lastMessagePreview: previewOf(globalLast),
       lastMessageAt: globalLast?.created_at ?? null,
-      unreadCount: 0,
+      unreadCount: unreadCountsByConv[GLOBAL_CONVERSATION_ID] || 0,
     });
 
     for (const conv of rawConversations) {
@@ -259,7 +366,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           memberIds,
           lastMessagePreview: previewOf(last),
           lastMessageAt: last?.created_at ?? conv.updated_at,
-          unreadCount: 0,
+          unreadCount: unreadCountsByConv[conv.id] || 0,
         });
       } else {
         items.push({
@@ -273,7 +380,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           memberIds,
           lastMessagePreview: previewOf(last),
           lastMessageAt: last?.created_at ?? conv.updated_at,
-          unreadCount: 0,
+          unreadCount: unreadCountsByConv[conv.id] || 0,
         });
       }
     }
@@ -288,6 +395,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     visibleMembers,
     visibleOnlineUserIds,
     getProfileName,
+    unreadCountsByConv,
   ]);
 
   const activeConversation = useMemo<ConversationItem>(
@@ -295,6 +403,27 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       conversationItems.find((c) => c.id === activeConversationId) ||
       conversationItems[0],
     [conversationItems, activeConversationId]
+  );
+
+  const activeChatMembers = useMemo(
+    () => getConversationMembers(activeConversation, visibleMembers, profilesMap, profile),
+    [activeConversation, visibleMembers, profilesMap, profile]
+  );
+
+  const activeOnlineMembers = useMemo(
+    () =>
+      activeChatMembers
+        .filter((m) => visibleOnlineUserIds.has(m.id))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    [activeChatMembers, visibleOnlineUserIds]
+  );
+
+  const activeOfflineMembers = useMemo(
+    () =>
+      activeChatMembers
+        .filter((m) => !visibleOnlineUserIds.has(m.id))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    [activeChatMembers, visibleOnlineUserIds]
   );
 
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
@@ -864,9 +993,14 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         setBannedUsersSet(activeBans);
       }
 
-      // Fetch per-user read receipts (INCLUDING 1st admin)
+      // Fetch per-user read receipts (INCLUDING 1st admin) & per-conversation seen markers
       try {
-        const { data: receipts } = await (supabase.from("chat_read_receipts" as any) as any).select("*");
+        const [{ data: receipts }, { data: convReceipts }] = await Promise.all([
+          (supabase.from("chat_read_receipts" as any) as any).select("*"),
+          (supabase.from("conversation_read_receipts" as any) as any)
+            .select("conversation_key, last_seen_created_at, seen_at")
+            .eq("user_id", userId),
+        ]);
         if (receipts && Array.isArray(receipts)) {
           const map: Record<string, ReadReceiptRow> = {};
           for (const r of receipts as ReadReceiptRow[]) {
@@ -876,8 +1010,31 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           }
           setReadReceipts(map);
         }
+        if (convReceipts && Array.isArray(convReceipts)) {
+          setLastSeenByConv((prev) => {
+            const next = { ...prev };
+            for (const row of convReceipts as Array<{
+              conversation_key?: string;
+              last_seen_created_at?: string;
+              seen_at?: string;
+            }>) {
+              if (!row?.conversation_key) continue;
+              const ts = Math.max(
+                row.last_seen_created_at ? new Date(row.last_seen_created_at).getTime() : 0,
+                row.seen_at ? new Date(row.seen_at).getTime() : 0
+              );
+              if (ts > (next[row.conversation_key] ?? 0)) {
+                next[row.conversation_key] = ts;
+              }
+            }
+            try {
+              localStorage.setItem(`syroo_last_seen_v1_${userId}`, JSON.stringify(next));
+            } catch { /* ignore */ }
+            return next;
+          });
+        }
       } catch {
-        // Ignore if chat_read_receipts migration hasn't been applied yet
+        // Ignore if read receipt tables haven't been migrated yet
       }
 
       // Fetch last active timestamps from user_presence
@@ -926,8 +1083,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, []);
 
   useEffect(() => {
-    // ALL users — INCLUDING 1st admin — send read receipts so everyone can see seen status
-    if (!tabFocused || !isSupabaseConfigured) return;
+    // ALL users — INCLUDING 1st admin — send read receipts only when the chat is actually open
+    if (!tabFocused || !isSupabaseConfigured || !openConversationId) return;
     const unseenFromOther = messages.filter((m) => m.sender_id !== userId && !m.seen_at && !lastSeenIdsRef.current.has(m.id));
     if (unseenFromOther.length > 0) {
       const ids = unseenFromOther.map((m) => m.id);
@@ -962,7 +1119,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         payload: receipt,
       });
     }
-  }, [messages, tabFocused, userId]);
+  }, [messages, tabFocused, userId, openConversationId]);
 
   // Realtime subscription for per-user read receipts table (INCLUDING 1st admin)
   useEffect(() => {
@@ -1527,7 +1684,15 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     setShowVideoCallPopup(false);
     setReplyTo(null);
     initialScrollDoneRef.current = false;
-  }, []);
+    let latest: Message | null = null;
+    for (let i = allMessages.length - 1; i >= 0; i--) {
+      if (getConversationKey(allMessages[i].conversation_id) === convId) {
+        latest = allMessages[i];
+        break;
+      }
+    }
+    markConversationSeen(convId, latest);
+  }, [allMessages, markConversationSeen]);
 
   const handleStartDirectChat = useCallback(
     async (target: UserProfile) => {
@@ -4354,6 +4519,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           currentUser={profile}
           conversations={conversationItems}
           activeConversationId={activeConversationId}
+          openConversationId={openConversationId}
           onSelectConversation={handleSelectConversation}
           searchQuery={sidebarSearch}
           onSearchQueryChange={setSidebarSearch}
@@ -4393,22 +4559,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
               <ArrowLeft className="w-5 h-5" />
             </button>
 
-            {/* Active Conversation Identity Trigger */}
+            {/* Active Conversation Identity Trigger — opens the same Online/Members dropdown for Global, Private DM, and Group chats */}
             <button
               type="button"
               onClick={() => {
                 setShowVideoCallPopup(false);
                 setShowAiPopup(false);
-                if (activeConversation.type === "global") {
-                  setShowPresencePopup((p) => !p);
-                } else if (activeConversation.type === "dm" && activeConversation.partner) {
-                  setProfileCardUser(activeConversation.partner);
-                } else if (activeConversation.type === "group") {
-                  setShowGroupInfo(true);
-                }
+                setShowPresencePopup((p) => !p);
               }}
+              aria-expanded={showPresencePopup}
+              aria-haspopup="true"
               className="flex items-center gap-2.5 rounded-xl px-1.5 py-1 -mx-1 hover:bg-white/5 transition-colors cursor-pointer select-none min-w-0"
-              aria-label="Conversation info"
+              aria-label="Online members and conversation info"
             >
               {activeConversation.type === "global" ? (
                 <div className="w-9 h-9 rounded-full bg-white text-black flex items-center justify-center shrink-0">
@@ -4441,186 +4603,223 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                     <span className="text-[11px] text-white/45 shrink-0">· Admin</span>
                   )}
                 </div>
-                <div className="flex items-center gap-1.5 text-xs text-neutral-400 truncate">
+                <div className="flex items-center gap-1 text-xs text-neutral-400 truncate">
                   {typingUsers.length > 0 && activeConversation.type === "global" ? (
                     <span className="text-white truncate">
                       {typingUsers.length === 1
                         ? `${typingUsers[0].name} is typing…`
                         : `${typingUsers.length} people typing…`}
                     </span>
-                  ) : activeConversation.type === "global" ? (
-                    <span className="inline-flex items-center gap-1.5 truncate tabular-nums">
+                  ) : activeConversation.type === "dm" && activeConversation.partner ? (
+                    <span className="inline-flex items-center gap-1.5 truncate">
                       <span
                         className={`w-2 h-2 rounded-full shrink-0 ${
-                          visibleOnlineUserIds.size > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
+                          visibleOnlineUserIds.has(activeConversation.partner.id)
+                            ? "bg-[#22c55e]"
+                            : "bg-neutral-600"
                         }`}
                       />
                       <span className="truncate">
-                        {visibleOnlineUserIds.size} online · {visibleMembers.length} members
+                        @{activeConversation.partner.username} ·{" "}
+                        {visibleOnlineUserIds.has(activeConversation.partner.id)
+                          ? "Online"
+                          : formatLastActive(getLastActiveForProfile(activeConversation.partner))
+                          ? `Active ${formatLastActive(getLastActiveForProfile(activeConversation.partner))}`
+                          : "Offline"}
                       </span>
                     </span>
-                  ) : activeConversation.type === "dm" && activeConversation.partner ? (
-                    <span className="truncate">
-                      @{activeConversation.partner.username} ·{" "}
-                      {visibleOnlineUserIds.has(activeConversation.partner.id)
-                        ? "Online"
-                        : formatLastActive(getLastActiveForProfile(activeConversation.partner))
-                        ? `Active ${formatLastActive(getLastActiveForProfile(activeConversation.partner))}`
-                        : "Offline"}
-                    </span>
                   ) : (
-                    <span className="truncate tabular-nums">
-                      {activeConversation.memberIds.length} members · Tap for info
+                    <span className="inline-flex items-center gap-1.5 truncate tabular-nums">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          activeOnlineMembers.length > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
+                        }`}
+                      />
+                      <span className="truncate">
+                        {activeOnlineMembers.length} online · {activeChatMembers.length} members
+                      </span>
                     </span>
                   )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-neutral-500 shrink-0 transition-transform duration-150 ${
+                      showPresencePopup ? "rotate-180 text-white" : ""
+                    }`}
+                  />
                 </div>
               </div>
             </button>
 
-            {/* Global Members Directory Popover (shows ALL approved users INCLUDING 1st Admin) */}
-            {activeConversation.type === "global" && (
-              <div
-                className={`absolute top-full left-0 mt-3 z-[60] w-[284px] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
-                  showPresencePopup
-                    ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
-                    : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
-                }`}
-              >
-                <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-                  <div className="flex items-center gap-2">
-                    <Users className="w-4 h-4 text-white" />
-                    <div>
-                      <p className="text-xs font-semibold text-white">Syroo Members</p>
-                      <p className="text-[10px] text-neutral-400 inline-flex items-center gap-1.5 tabular-nums">
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            visibleOnlineUserIds.size > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
-                          }`}
-                        />
-                        <span>{visibleOnlineUserIds.size} online</span>
-                      </p>
-                    </div>
+            {/* Unified Online / Members Dropdown (Global, Private DM, and Group — 1st Admin always visible) */}
+            <div
+              data-testid="presence-dropdown"
+              className={`absolute top-full left-0 mt-3 z-[60] w-[288px] max-w-[calc(100vw-24px)] bg-[#0a0a0a] border border-white/15 rounded-2xl shadow-2xl overflow-hidden transition-all duration-200 origin-top-left ${
+                showPresencePopup
+                  ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+                  : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
+              }`}
+            >
+              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+                <div className="flex items-center gap-2 min-w-0">
+                  {activeConversation.type === "global" ? (
+                    <Globe className="w-4 h-4 text-white shrink-0" />
+                  ) : activeConversation.type === "group" ? (
+                    <Users className="w-4 h-4 text-white shrink-0" />
+                  ) : (
+                    <MessageSquare className="w-4 h-4 text-white shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {activeConversation.type === "global"
+                        ? "Syroo Members"
+                        : activeConversation.type === "group"
+                        ? `${activeConversation.title} Members`
+                        : "Direct Chat Status"}
+                    </p>
+                    <p className="text-[10px] text-neutral-400 inline-flex items-center gap-1.5 tabular-nums">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          activeOnlineMembers.length > 0 ? "bg-[#22c55e]" : "bg-neutral-600"
+                        }`}
+                      />
+                      <span>
+                        {activeOnlineMembers.length} online · {activeChatMembers.length}{" "}
+                        {activeChatMembers.length === 1 ? "member" : "members"}
+                      </span>
+                    </p>
                   </div>
-                  <RunCat state={typingUsers.length > 0 ? "running" : visibleOnlineUserIds.size > 0 ? "walking" : "sleeping"} size={32} className="shrink-0" />
                 </div>
-
-                {(() => {
-                  const onlineMembers = visibleMembers
-                    .filter((m) => visibleOnlineUserIds.has(m.id))
-                    .sort((a, b) => a.full_name.localeCompare(b.full_name));
-                  const offlineMembers = visibleMembers
-                    .filter((m) => !visibleOnlineUserIds.has(m.id))
-                    .sort((a, b) => a.full_name.localeCompare(b.full_name));
-
-                  if (visibleMembers.length === 0) {
-                    return (
-                      <div className="px-4 py-5 text-center text-xs text-neutral-500">
-                        No members yet
-                      </div>
-                    );
+                <RunCat
+                  state={
+                    typingUsers.length > 0 && activeConversation.type === "global"
+                      ? "running"
+                      : activeOnlineMembers.length > 0
+                      ? "walking"
+                      : "sleeping"
                   }
-
-                  return (
-                    <div className="max-h-[320px] overflow-y-auto">
-                      {onlineMembers.length > 0 && (
-                        <div>
-                          <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
-                              <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
-                              Online
-                            </span>
-                            <span className="text-[10px] text-neutral-500 tabular-nums">
-                              {onlineMembers.length}
-                            </span>
-                          </div>
-                          <div className="divide-y divide-white/5">
-                            {onlineMembers.map((m) => (
-                              <button
-                                type="button"
-                                key={m.id}
-                                onClick={() => {
-                                  setShowPresencePopup(false);
-                                  setProfileCardUser(m);
-                                }}
-                                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
-                              >
-                                <div className="relative shrink-0">
-                                  <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
-                                  <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-[#22c55e]" />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs font-medium text-white truncate">
-                                      {m.full_name}
-                                      {m.id === userId ? " (You)" : ""}
-                                    </span>
-                                    {m.is_admin && (
-                                      <span className="text-[10px] text-white/45 shrink-0">· Admin</span>
-                                    )}
-                                  </div>
-                                  <p className="text-[10px] text-neutral-500 truncate">
-                                    @{m.username} · Online
-                                  </p>
-                                </div>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {offlineMembers.length > 0 && (
-                        <div className={onlineMembers.length > 0 ? "border-t border-white/10" : ""}>
-                          <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
-                              <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
-                              Offline
-                            </span>
-                            <span className="text-[10px] text-neutral-500 tabular-nums">
-                              {offlineMembers.length}
-                            </span>
-                          </div>
-                          <div className="divide-y divide-white/5">
-                            {offlineMembers.map((m) => {
-                              const lastActiveTxt = formatLastActive(getLastActiveForProfile(m));
-                              return (
-                                <button
-                                  type="button"
-                                  key={m.id}
-                                  onClick={() => {
-                                    setShowPresencePopup(false);
-                                    setProfileCardUser(m);
-                                  }}
-                                  className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer opacity-80 hover:opacity-100"
-                                >
-                                  <div className="relative shrink-0">
-                                    <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
-                                    <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-neutral-700" />
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5">
-                                      <span className="text-xs font-medium text-neutral-300 truncate">
-                                        {m.full_name}
-                                        {m.id === userId ? " (You)" : ""}
-                                      </span>
-                                      {m.is_admin && (
-                                        <span className="text-[10px] text-white/45 shrink-0">· Admin</span>
-                                      )}
-                                    </div>
-                                    <p className="text-[10px] text-neutral-500 truncate">
-                                      @{m.username} · {lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
-                                    </p>
-                                  </div>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                  size={32}
+                  className="shrink-0"
+                />
               </div>
-            )}
+
+              {activeChatMembers.length === 0 ? (
+                <div className="px-4 py-5 text-center text-xs text-neutral-500">
+                  No members yet
+                </div>
+              ) : (
+                <div className="max-h-[300px] overflow-y-auto">
+                  {activeOnlineMembers.length > 0 && (
+                    <div>
+                      <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-300">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#22c55e]" />
+                          Online
+                        </span>
+                        <span className="text-[10px] text-neutral-500 tabular-nums">
+                          {activeOnlineMembers.length}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-white/5">
+                        {activeOnlineMembers.map((m) => (
+                          <button
+                            type="button"
+                            key={m.id}
+                            onClick={() => {
+                              setShowPresencePopup(false);
+                              setProfileCardUser(m);
+                            }}
+                            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer"
+                          >
+                            <div className="relative shrink-0">
+                              <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
+                              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-[#22c55e]" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-medium text-white truncate">
+                                  {m.full_name}
+                                  {m.id === userId ? " (You)" : ""}
+                                </span>
+                                {m.is_admin && (
+                                  <span className="text-[10px] text-white/45 shrink-0">· Admin</span>
+                                )}
+                              </div>
+                              <p className="text-[10px] text-neutral-500 truncate">
+                                @{m.username} · Online
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeOfflineMembers.length > 0 && (
+                    <div className={activeOnlineMembers.length > 0 ? "border-t border-white/10" : ""}>
+                      <div className="px-3.5 py-2 bg-white/[0.03] border-b border-white/5 flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                          <span className="w-1.5 h-1.5 rounded-full bg-neutral-600" />
+                          Offline
+                        </span>
+                        <span className="text-[10px] text-neutral-500 tabular-nums">
+                          {activeOfflineMembers.length}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-white/5">
+                        {activeOfflineMembers.map((m) => {
+                          const lastActiveTxt = formatLastActive(getLastActiveForProfile(m));
+                          return (
+                            <button
+                              type="button"
+                              key={m.id}
+                              onClick={() => {
+                                setShowPresencePopup(false);
+                                setProfileCardUser(m);
+                              }}
+                              className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/5 transition-colors cursor-pointer opacity-80 hover:opacity-100"
+                            >
+                              <div className="relative shrink-0">
+                                <UserAvatar name={m.full_name} avatarUrl={m.avatar_url} size="sm" />
+                                <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[#0a0a0a] bg-neutral-700" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-xs font-medium text-neutral-300 truncate">
+                                    {m.full_name}
+                                    {m.id === userId ? " (You)" : ""}
+                                  </span>
+                                  {m.is_admin && (
+                                    <span className="text-[10px] text-white/45 shrink-0">· Admin</span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] text-neutral-500 truncate">
+                                  @{m.username} · {lastActiveTxt ? `Active ${lastActiveTxt}` : "Offline"}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeConversation.type === "group" && (
+                <div className="p-2 border-t border-white/10 bg-white/[0.02]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowPresencePopup(false);
+                      setShowGroupInfo(true);
+                    }}
+                    className="w-full h-8 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-medium text-white flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    <span>Group Info &amp; Manage Members</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Right Header Actions: Syroo AI (Coming soon), Video Call (Coming soon), Info */}

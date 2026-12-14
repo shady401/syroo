@@ -20,6 +20,10 @@ import {
   EyeOff,
   Shuffle,
   Sparkles,
+  MessageSquare,
+  Users,
+  Shield,
+  Settings as SettingsIcon,
 } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
@@ -449,27 +453,30 @@ const Settings = () => {
   };
 
   return (
-    <div className="min-h-screen bg-black text-white">
-      {/* Fixed Top Header */}
-      <header className="fixed top-0 inset-x-0 z-20 h-14 border-b border-white/10 bg-black/95 backdrop-blur-sm">
-        <div className="w-full h-full px-4 sm:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="flex flex-col h-[100dvh] w-full bg-black text-white overflow-hidden">
+      {/* Top Navbar (Always pinned on PC & Mobile) */}
+      <header className="shrink-0 h-14 border-b border-white/10 bg-[#050505]/95 backdrop-blur-md z-30">
+        <div className="w-full h-full px-3.5 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => navigate("/")}
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 -ml-2 rounded-lg text-sm font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              aria-label="Back to Chat"
+              className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back to Chat</span>
+              <span className="hidden sm:inline">Back to Chat</span>
             </button>
-            <span className="text-neutral-700 select-none" aria-hidden="true">/</span>
-            <span className="text-sm font-semibold text-white truncate">Settings</span>
+            <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md shrink-0 ml-0.5" />
+            <span className="font-syne text-sm font-bold tracking-tight text-white">Syroo</span>
+            <span className="text-neutral-600 select-none" aria-hidden="true">/</span>
+            <span className="text-xs sm:text-sm font-medium text-neutral-300 truncate">Settings</span>
           </div>
 
           <button
             type="button"
             onClick={onSignOutClick}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
@@ -477,49 +484,76 @@ const Settings = () => {
         </div>
       </header>
 
-      {/* Fixed Left Sidebar Panel (PC / Desktop) */}
-      <aside className="hidden md:flex fixed top-14 left-0 bottom-0 w-64 lg:w-72 border-r border-white/10 bg-black z-10 flex-col justify-between p-6 overflow-y-auto">
-        <div className="space-y-6">
-          {/* Compact User Identity */}
-          <div className="flex items-center gap-3 pb-5 border-b border-white/10">
-            <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="md" />
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
-              <p className="text-xs text-neutral-400 truncate mt-0.5">
-                @{profile.username}
-                <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                <span>{profile.is_admin ? "Admin" : "Member"}</span>
-              </p>
-            </div>
-          </div>
-
-          {/* Navigation Links */}
-          <nav aria-label="Settings navigation" className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => (
+      {/* Mobile Section Tabs */}
+      <div className="md:hidden shrink-0 border-b border-white/10 bg-[#050505] px-3 py-2 z-20">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+          {([
+            { id: "profile", label: "Profile" },
+            { id: "email", label: "Email" },
+            { id: "security", label: "Security" },
+          ] as const).map((item) => {
+            const active = activeSection === item.id;
+            return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => jumpToSection(item.id)}
-                className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                  activeSection === item.id
-                    ? "bg-white/10 text-white"
-                    : "text-neutral-400 hover:text-white hover:bg-white/5"
+                className={`h-8 rounded-lg text-xs font-medium transition-colors ${
+                  active ? "bg-white text-black font-semibold" : "text-white/60 hover:text-white"
                 }`}
               >
                 {item.label}
               </button>
-            ))}
-          </nav>
+            );
+          })}
         </div>
+      </div>
 
-        <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
-          <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
-        </div>
-      </aside>
+      {/* Body Wrapper (Desktop Sidebar + Scrollable Content) */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left Sidebar Panel (PC / Desktop) */}
+        <aside className="hidden md:flex w-64 lg:w-72 shrink-0 border-r border-white/10 bg-[#050505] flex-col justify-between p-6 overflow-y-auto">
+          <div className="space-y-6">
+            {/* Compact User Identity */}
+            <div className="flex items-center gap-3 pb-5 border-b border-white/10">
+              <UserAvatar name={fullName || username} avatarUrl={avatarUrl} size="md" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white truncate">{profile.full_name}</p>
+                <p className="text-xs text-neutral-400 truncate mt-0.5">
+                  @{profile.username}
+                  <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
+                  <span>{profile.is_admin ? "Admin" : "Member"}</span>
+                </p>
+              </div>
+            </div>
 
-      {/* Main Content (offset right of fixed desktop sidebar) */}
-      <div className="pt-14 md:pl-64 lg:pl-72">
-        <main className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-8 sm:py-12">
+            {/* Navigation Links */}
+            <nav aria-label="Settings navigation" className="flex flex-col gap-1">
+              {NAV_ITEMS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => jumpToSection(item.id)}
+                  className={`w-full text-left px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                    activeSection === item.id
+                      ? "bg-white/10 text-white"
+                      : "text-neutral-400 hover:text-white hover:bg-white/5"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
+            <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
+          </div>
+        </aside>
+
+        {/* Scrollable Main Content */}
+        <div className="flex-1 overflow-y-auto min-w-0">
+          <main className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 pb-10">
           {/* Page Heading */}
           <div className="pb-8 border-b border-white/10">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
@@ -926,7 +960,52 @@ const Settings = () => {
             </section>
           </div>
         </main>
+        </div>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (Always pinned on Mobile) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden shrink-0 h-14 bg-[#050505]/95 backdrop-blur-md border-t border-white/10 flex items-center justify-around px-2 z-30"
+      >
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
+        >
+          <MessageSquare className="w-5 h-5" />
+          <span className="text-[10px] font-medium">Chats</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/?tab=people")}
+          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
+        >
+          <Users className="w-5 h-5" />
+          <span className="text-[10px] font-medium">People</span>
+        </button>
+
+        {profile.is_admin && (
+          <button
+            type="button"
+            onClick={() => navigate("/admin")}
+            className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
+          >
+            <Shield className="w-5 h-5" />
+            <span className="text-[10px] font-medium">Admin</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          aria-current="page"
+          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white transition-colors"
+        >
+          <SettingsIcon className="w-5 h-5" />
+          <span className="text-[10px] font-medium">Settings</span>
+        </button>
+      </nav>
     </div>
   );
 };

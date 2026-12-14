@@ -20,6 +20,7 @@ interface ChatSidebarProps {
   currentUser: UserProfile;
   conversations: ConversationItem[];
   activeConversationId: string;
+  openConversationId: string | null;
   onSelectConversation: (conversationId: string) => void;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
@@ -57,6 +58,7 @@ export const ChatSidebar = ({
   currentUser,
   conversations,
   activeConversationId,
+  openConversationId,
   onSelectConversation,
   searchQuery,
   onSearchQueryChange,
@@ -101,6 +103,15 @@ export const ChatSidebar = ({
   const totalOnlineCount = useMemo(
     () => visibleMembers.filter((m) => onlineUserIds.has(m.id)).length,
     [visibleMembers, onlineUserIds]
+  );
+
+  const totalUnreadCount = useMemo(
+    () =>
+      conversations.reduce(
+        (sum, conv) => sum + (conv.id === openConversationId ? 0 : conv.unreadCount || 0),
+        0
+      ),
+    [conversations, openConversationId]
   );
 
   return (
@@ -329,7 +340,9 @@ export const ChatSidebar = ({
             </div>
           ) : (
             filteredConversations.map((conv) => {
-              const isSelected = conv.id === activeConversationId;
+              const isOpen = conv.id === openConversationId;
+              const isSelectedDesktop = conv.id === activeConversationId && openConversationId !== null;
+              const showUnreadBadge = conv.unreadCount > 0 && !isOpen;
               const isGlobal = conv.id === GLOBAL_CONVERSATION_ID || conv.type === "global";
               const isPartnerOnline =
                 conv.type === "dm" && conv.partner ? onlineUserIds.has(conv.partner.id) : false;
@@ -340,7 +353,7 @@ export const ChatSidebar = ({
                   type="button"
                   onClick={() => onSelectConversation(conv.id)}
                   className={`w-full flex items-center gap-3 px-2.5 py-2.5 rounded-xl text-left transition-colors min-h-[60px] ${
-                    isSelected
+                    isSelectedDesktop
                       ? "bg-white/[0.12] text-white"
                       : "text-white/85 hover:bg-white/[0.05]"
                   }`}
@@ -377,13 +390,21 @@ export const ChatSidebar = ({
                         {conv.title}
                       </span>
                       {conv.lastMessageAt && (
-                        <span className="text-[11px] text-white/40 shrink-0 tabular-nums">
+                        <span
+                          className={`text-[11px] shrink-0 tabular-nums ${
+                            showUnreadBadge ? "text-red-400 font-semibold" : "text-white/40"
+                          }`}
+                        >
                           {formatRelativeTime(conv.lastMessageAt)}
                         </span>
                       )}
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-0.5">
-                      <p className="text-xs text-white/50 truncate">
+                      <p
+                        className={`text-xs truncate ${
+                          showUnreadBadge ? "text-white/80 font-medium" : "text-white/50"
+                        }`}
+                      >
                         {conv.lastMessagePreview ||
                           (isGlobal
                             ? `${totalOnlineCount} online · Global workspace`
@@ -391,8 +412,12 @@ export const ChatSidebar = ({
                             ? `@${conv.partner.username}`
                             : `${conv.memberIds.length} members`)}
                       </p>
-                      {conv.unreadCount > 0 && !isSelected && (
-                        <span className="min-w-[19px] h-[19px] px-1.5 rounded-full bg-white text-black text-[10px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                      {showUnreadBadge && (
+                        <span
+                          data-testid={`unread-badge-${conv.id}`}
+                          aria-label={`${conv.unreadCount} unread messages`}
+                          className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums shadow-sm"
+                        >
                           {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
                         </span>
                       )}
@@ -468,7 +493,14 @@ export const ChatSidebar = ({
             mobileTab === "chats" ? "text-white" : "text-white/45"
           }`}
         >
-          <MessageSquare className="w-5 h-5" />
+          <div className="relative">
+            <MessageSquare className="w-5 h-5" />
+            {totalUnreadCount > 0 && (
+              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
+              </span>
+            )}
+          </div>
           <span className="text-[10px] font-medium">Chats</span>
         </button>
 

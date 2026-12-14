@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from "react";
 import Picker from "@emoji-mart/react";
 import data from "@emoji-mart/data";
-import { Pencil, History, Star, Smile } from "lucide-react";
+import { Pencil, History, Star, Smile, RefreshCw } from "lucide-react";
 import { QUICK_EMOJIS } from "./constants";
 import type { ReplyPreview } from "./types";
+import { buildGiphyUpstreamUrl, cleanGiphyApiKey, parseGiphyPayload, type GiphyItem } from "@/lib/giphy";
 
 // ─── Smile-plus icon ─────────────────────────────────────────────────────────
 export const IgSmileIcon = ({ className = "w-3.5 h-3.5" }: { className?: string }) => (
@@ -231,9 +232,8 @@ export const MessageActionMenu = ({ getAnchorRect, isMine, onClose, onViewReacti
 };
 
 // ─── Emoji + GIF + Sticker Picker (input bar) ────────────────────────────────
-const GIPHY_API_KEY = import.meta.env.VITE_GIPHY_API_KEY as string;
-type GiphyItem = { id: string; url: string; preview: string; title: string };
-const GIPHY_LIMIT = 50;
+const GIPHY_CLIENT_KEY = cleanGiphyApiKey(import.meta.env.VITE_GIPHY_API_KEY as string | undefined);
+const GIPHY_LIMIT = 25;
 
 export type StarredMediaItem = { id: string; url: string; preview: string; title: string };
 
@@ -257,9 +257,11 @@ export const EmojiGifPicker = forwardRef<EmojiGifPickerHandle, EmojiGifPickerPro
   const [items, setItems] = useState<GiphyItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const searchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const gridScrollRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ bottom: 72, left: 0 });
@@ -310,43 +312,109 @@ export const EmojiGifPicker = forwardRef<EmojiGifPickerHandle, EmojiGifPickerPro
   }, [handleClose]);
 
   const fetchGiphy = useCallback(async (query: string, type: "gif" | "sticker", off: number, append: boolean) => {
-    if (append) setLoadingMore(true); else setLoading(true);
-    try {
-      const base = "https://api.giphy.com/v1";
-      const endpoint = query.trim()
-        ? `${base}/${type}s/search?api_key=${GIPHY_API_KEY}&q=${encodeURIComponent(query)}&limit=${GIPHY_LIMIT}&offset=${off}&rating=pg-13`
-        : `${base}/${type}s/trending?api_key=${GIPHY_API_KEY}&limit=${GIPHY_LIMIT}&offset=${off}&rating=pg-13`;
-      const res = await fetch(endpoint);
-      const json = await res.json();
-      const results: GiphyItem[] = (json.data || []).map((item: Record<string, unknown>) => {
-        const images = (item.images as Record<string, Record<string, string>>) || {};
-        const orig = images.fixed_height || {};
-        const preview = images.fixed_height_small || images.preview_gif || orig;
-        return { id: item.id as string, url: orig.url || "", preview: preview.url || orig.url || "", title: (item.title as string) || "" };
-      }).filter((g: GiphyItem) => g.url);
-      const totalCount = (json.pagination?.total_count as number) ?? 0;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    if (append) setLoadingMore(true);
+    else {
+      setLoading(true);
+      setFetchError(null);
+    }
+
+    const applyResults = (results: GiphyItem[], totalCount: number) => {
       const newOffset = off + results.length;
-      setItems((prev) => append ? [...prev, ...results] : results);
+      setItems((prev) => (append ? [...prev, ...results] : results));
       setOffset(newOffset);
-      setHasMore(newOffset < totalCount && results.length === GIPHY_LIMIT);
-    } catch {
-      if (!append) setItems([]);
+      setHasMore(newOffset < totalCount && results.length > 0);
+      setFetchError(null);
+    };
+
+    try {
+      // 1. Prefer server-side /api/giphy proxy (works with GIPHY_API_KEY or VITE_GIPHY_API_KEY, avoids CORS/adblock)
+      let proxyError: string | null = null;
+      try {
+        const params = new URLSearchParams({
+          type,
+          limit: String(GIPHY_LIMIT),
+          offset: String(off),
+        });
+        if (query.trim()) params.set("q", query.trim());
+        const proxyRes = await fetch(`/api/giphy?${params.toString()}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/json" },
+        });
+        const contentType = proxyRes.headers.get("content-type") || "";
+        if (contentType.includes("application/json")) {
+          const proxyJson = await proxyRes.json();
+          if (proxyRes.ok && Array.isArray(proxyJson.items)) {
+            applyResults(proxyJson.items as GiphyItem[], Number(proxyJson.totalCount) || proxyJson.items.length);
+            return;
+          }
+          // If the server responded with a real GIPHY error (401/403/429) and we don't have a different client key, remember it
+          proxyError = typeof proxyJson?.error === "string" ? proxyJson.error : null;
+        }
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
+        // Fall through to direct browser fetch when client key is present
+      }
+
+      // 2. Fallback to direct GIPHY API call when VITE_GIPHY_API_KEY is available in client bundle
+      if (GIPHY_CLIENT_KEY) {
+        const endpoint = buildGiphyUpstreamUrl({
+          apiKey: GIPHY_CLIENT_KEY,
+          type,
+          query,
+          limit: GIPHY_LIMIT,
+          offset: off,
+        });
+        const directRes = await fetch(endpoint, { signal: controller.signal });
+        const directJson = await directRes.json().catch(() => ({}));
+        if (!directRes.ok) {
+          const parsedErr = parseGiphyPayload({
+            meta: { status: directRes.status, msg: directJson?.meta?.msg },
+          });
+          throw new Error(parsedErr.error || `GIPHY returned HTTP ${directRes.status}.`);
+        }
+        const parsed = parseGiphyPayload(directJson);
+        if (parsed.error) throw new Error(parsed.error);
+        applyResults(parsed.items, parsed.totalCount);
+        return;
+      }
+
+      throw new Error(proxyError || "GIPHY API key is not configured.");
+    } catch (err: any) {
+      if (err?.name === "AbortError") return;
+      if (!append) {
+        setItems([]);
+        setFetchError(err?.message || "Could not load GIPHY results.");
+      }
     } finally {
-      if (append) setLoadingMore(false); else setLoading(false);
+      if (abortRef.current === controller) {
+        if (append) setLoadingMore(false);
+        else setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
     if (tab === "gif" || tab === "sticker") {
-      setSearch(""); setItems([]); setOffset(0); setHasMore(false);
+      setSearch(""); setItems([]); setOffset(0); setHasMore(false); setFetchError(null);
       fetchGiphy("", tab, 0, false);
     }
   }, [tab, fetchGiphy]);
 
   const handleSearchChange = (val: string) => {
-    setSearch(val); setItems([]); setOffset(0); setHasMore(false);
+    setSearch(val); setItems([]); setOffset(0); setHasMore(false); setFetchError(null);
     if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
-    searchTimeoutRef.current = setTimeout(() => fetchGiphy(val, tab as "gif" | "sticker", 0, false), 400);
+    searchTimeoutRef.current = setTimeout(() => fetchGiphy(val, tab as "gif" | "sticker", 0, false), 350);
   };
 
   useEffect(() => {
@@ -380,7 +448,16 @@ export const EmojiGifPicker = forwardRef<EmojiGifPickerHandle, EmojiGifPickerPro
             style={gridTab === "sticker" ? { padding: 4 } : undefined}
           >
             <img
-              src={item.preview} alt={item.title} loading="lazy"
+              src={item.preview}
+              alt={item.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (img.src !== item.url && item.url) {
+                  img.src = item.url;
+                }
+              }}
               style={{ width: "100%", display: "block", borderRadius: 8, minHeight: gridTab === "sticker" ? 64 : 72, objectFit: gridTab === "sticker" ? "contain" : "cover" }}
             />
             <button
@@ -464,6 +541,18 @@ export const EmojiGifPicker = forwardRef<EmojiGifPickerHandle, EmojiGifPickerPro
                     <div key={i} className="w-2 h-2 rounded-full bg-white" style={{ animation: "pulse 1.2s ease-in-out infinite", animationDelay: `${i * 0.2}s` }} />
                   ))}
                 </div>
+              </div>
+            ) : fetchError ? (
+              <div className="flex flex-col items-center justify-center h-32 gap-2.5 px-4 text-center">
+                <p className="text-xs text-white/65 leading-relaxed">{fetchError}</p>
+                <button
+                  type="button"
+                  onClick={() => fetchGiphy(search, tab, 0, false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-neutral-200 transition-colors"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Retry
+                </button>
               </div>
             ) : items.length === 0 ? (
               <div className="flex flex-col items-center justify-center h-28 gap-2">

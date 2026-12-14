@@ -11,6 +11,9 @@ import {
   filterAndSortConversations,
   isAiComingSoonTrigger,
   GLOBAL_CONVERSATION_ID,
+  getOpenConversationId,
+  computeUnreadCounts,
+  getConversationMembers,
 } from "./chatLogic";
 import type { UserProfile, ConversationItem } from "../components/chat/types";
 
@@ -132,3 +135,72 @@ test("isAiComingSoonTrigger detects @ai and @ai-image prompts", () => {
   assert.equal(isAiComingSoonTrigger("hello @aiden"), false);
   assert.equal(isAiComingSoonTrigger("normal message"), false);
 });
+
+test("getOpenConversationId treats mobile list view as no open chat", () => {
+  assert.equal(getOpenConversationId(GLOBAL_CONVERSATION_ID, true, "list"), GLOBAL_CONVERSATION_ID);
+  assert.equal(getOpenConversationId(GLOBAL_CONVERSATION_ID, false, "list"), null);
+  assert.equal(getOpenConversationId("dm-1", false, "chat"), "dm-1");
+});
+
+test("computeUnreadCounts counts unseen messages from others, hides open chat, and clears after seen", () => {
+  const msgs = [
+    { sender_id: "u2", conversation_id: null, created_at: "2026-12-14T10:00:00.000Z" },
+    { sender_id: "u3", conversation_id: null, created_at: "2026-12-14T10:05:00.000Z" },
+    { sender_id: "u1", conversation_id: null, created_at: "2026-12-14T10:06:00.000Z" }, // own message
+    { sender_id: "u2", conversation_id: "dm-1", created_at: "2026-12-14T10:02:00.000Z" },
+    { sender_id: "u3", conversation_id: "grp-1", created_at: "2026-12-14T10:03:00.000Z" },
+    { sender_id: "u2", conversation_id: "grp-1", created_at: "2026-12-14T10:04:00.000Z" },
+  ];
+
+  // Desktop with Global open: Global is 0, dm-1 is 1, grp-1 is 2
+  const desktopCounts = computeUnreadCounts(msgs, "u1", {}, GLOBAL_CONVERSATION_ID);
+  assert.equal(desktopCounts[GLOBAL_CONVERSATION_ID] ?? 0, 0);
+  assert.equal(desktopCounts["dm-1"], 1);
+  assert.equal(desktopCounts["grp-1"], 2);
+
+  // Mobile on list screen (openConversationId = null): Global also shows 2 (excluding own message)
+  const mobileListCounts = computeUnreadCounts(msgs, "u1", {}, null);
+  assert.equal(mobileListCounts[GLOBAL_CONVERSATION_ID], 2);
+  assert.equal(mobileListCounts["dm-1"], 1);
+  assert.equal(mobileListCounts["grp-1"], 2);
+
+  // After opening dm-1 and marking seen up to 10:02:00Z, dm-1 drops to 0 even when closed
+  const afterSeen = computeUnreadCounts(
+    msgs,
+    "u1",
+    { "dm-1": new Date("2026-12-14T10:02:00.000Z").getTime() },
+    null
+  );
+  assert.equal(afterSeen["dm-1"] ?? 0, 0);
+  assert.equal(afterSeen["grp-1"], 2);
+});
+
+test("getConversationMembers scopes members properly for Global, DM, and Group dropdowns", () => {
+  const admin = makeUser({ id: "u1", username: "admin", is_admin: true });
+  const maya = makeUser({ id: "u2", username: "maya", full_name: "Maya Lin" });
+  const kiran = makeUser({ id: "u3", username: "kiran", full_name: "Kiran Patel" });
+  const all = [admin, maya, kiran];
+  const map = { u1: admin, u2: maya, u3: kiran };
+
+  const dmConv: ConversationItem = {
+    id: "dm-1",
+    type: "dm",
+    title: "Maya Lin",
+    partner: maya,
+    memberIds: ["u1", "u2"],
+    unreadCount: 0,
+  };
+  const dmMembers = getConversationMembers(dmConv, all, map, admin);
+  assert.deepEqual(dmMembers.map((m) => m.id).sort(), ["u1", "u2"]);
+
+  const grpConv: ConversationItem = {
+    id: "grp-1",
+    type: "group",
+    title: "Launch",
+    memberIds: ["u1", "u3"],
+    unreadCount: 0,
+  };
+  const grpMembers = getConversationMembers(grpConv, all, map, admin);
+  assert.deepEqual(grpMembers.map((m) => m.id).sort(), ["u1", "u3"]);
+});
+

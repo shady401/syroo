@@ -94,3 +94,97 @@ export function isAiComingSoonTrigger(text: string): boolean {
   const trimmed = text.trim();
   return /^@ai(?:-image)?(?:\s|$)/i.test(trimmed) || /@ai(?:-image)?\b/i.test(trimmed);
 }
+
+export function getConversationKey(conversationId?: string | null): string {
+  return conversationId || GLOBAL_CONVERSATION_ID;
+}
+
+/**
+ * Returns the conversation ID currently open and visible to the user, or null
+ * when on mobile viewing the chats list (so unread badges still show like WhatsApp).
+ */
+export function getOpenConversationId(
+  activeConversationId: string,
+  isDesktop: boolean,
+  mobileView: "list" | "chat"
+): string | null {
+  if (isDesktop) return activeConversationId;
+  return mobileView === "chat" ? activeConversationId : null;
+}
+
+export interface UnreadCountMessageLike {
+  sender_id: string;
+  conversation_id?: string | null;
+  created_at: string;
+}
+
+/**
+ * Computes WhatsApp-style unread counts per conversation:
+ * - Messages sent by the current user never count as unread.
+ * - The currently open conversation always has 0 unread messages.
+ * - Any message from another user newer than lastSeenByConv[convKey] increments unread count.
+ */
+export function computeUnreadCounts(
+  messages: UnreadCountMessageLike[],
+  currentUserId: string,
+  lastSeenByConv: Record<string, number>,
+  openConversationId: string | null
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+
+  for (const msg of messages) {
+    if (!msg || msg.sender_id === currentUserId) continue;
+    const convKey = getConversationKey(msg.conversation_id);
+    if (openConversationId && convKey === openConversationId) continue;
+
+    const msgMs = new Date(msg.created_at).getTime();
+    if (Number.isNaN(msgMs)) continue;
+
+    const seenMs = lastSeenByConv[convKey] ?? 0;
+    if (msgMs > seenMs) {
+      counts[convKey] = (counts[convKey] || 0) + 1;
+    }
+  }
+
+  return counts;
+}
+
+/**
+ * Resolves the member list to display in the header online/presence dropdown
+ * for Global Chat, Private DM, and Group Chat.
+ */
+export function getConversationMembers(
+  conversation: ConversationItem | undefined,
+  visibleMembers: UserProfile[],
+  profilesMap: Record<string, UserProfile>,
+  currentUser: UserProfile
+): UserProfile[] {
+  if (!conversation || conversation.type === "global") {
+    return visibleMembers;
+  }
+
+  const resolved: UserProfile[] = [];
+  const seen = new Set<string>();
+
+  const addProfile = (p?: UserProfile | null) => {
+    if (!p || seen.has(p.id)) return;
+    seen.add(p.id);
+    resolved.push(p);
+  };
+
+  if (conversation.type === "dm") {
+    if (conversation.partner) addProfile(conversation.partner);
+    for (const id of conversation.memberIds) {
+      addProfile(profilesMap[id] || visibleMembers.find((m) => m.id === id));
+    }
+    addProfile(currentUser);
+    return resolved;
+  }
+
+  // Group chat
+  for (const id of conversation.memberIds) {
+    addProfile(profilesMap[id] || visibleMembers.find((m) => m.id === id));
+  }
+  return resolved;
+}
+

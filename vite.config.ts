@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
@@ -72,17 +72,26 @@ function makeApiGetMiddleware(route: string, modulePath: string): Plugin {
   };
 }
 
-export default defineConfig({
-  base: basePath,
-  plugins: [
-    react(),
-    makeApiDevMiddleware("/api/ai-reply", path.resolve(import.meta.dirname, "api/ai-reply.ts")),
-    makeApiDevMiddleware("/api/ai-image", path.resolve(import.meta.dirname, "api/ai-image.ts")),
-    makeApiDevMiddleware("/api/discord-backup", path.resolve(import.meta.dirname, "api/discord-backup.ts")),
-    makeApiDevMiddleware("/api/signup", path.resolve(import.meta.dirname, "api/signup.ts")),
-    makeApiGetMiddleware("/api/pinterest-preview", path.resolve(import.meta.dirname, "api/pinterest-preview.ts")),
-    makeApiGetMiddleware("/api/ping", path.resolve(import.meta.dirname, "api/ping.ts")),
-  ],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  for (const [k, v] of Object.entries(env)) {
+    if (process.env[k] === undefined) {
+      process.env[k] = v;
+    }
+  }
+
+  return {
+    base: basePath,
+    plugins: [
+      react(),
+      makeApiDevMiddleware("/api/ai-reply", path.resolve(import.meta.dirname, "api/ai-reply.ts")),
+      makeApiDevMiddleware("/api/ai-image", path.resolve(import.meta.dirname, "api/ai-image.ts")),
+      makeApiDevMiddleware("/api/discord-backup", path.resolve(import.meta.dirname, "api/discord-backup.ts")),
+      makeApiDevMiddleware("/api/signup", path.resolve(import.meta.dirname, "api/signup.ts")),
+      makeApiGetMiddleware("/api/pinterest-preview", path.resolve(import.meta.dirname, "api/pinterest-preview.ts")),
+      makeApiGetMiddleware("/api/ping", path.resolve(import.meta.dirname, "api/ping.ts")),
+      makeApiGetMiddleware("/api/giphy", path.resolve(import.meta.dirname, "api/giphy.ts")),
+    ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "src"),
@@ -104,9 +113,10 @@ export default defineConfig({
       strict: true,
     },
   },
-  preview: {
-    port,
-    host: "0.0.0.0",
-    allowedHosts: true,
-  },
+    preview: {
+      port,
+      host: "0.0.0.0",
+      allowedHosts: true,
+    },
+  };
 });

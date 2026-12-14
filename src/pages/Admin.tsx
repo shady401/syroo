@@ -253,16 +253,17 @@ const Admin = () => {
       if (shouldMute) {
         await (supabase.from("mute_status") as any).upsert(
           {
-            muted_by: profile.username,
-            muted_user: target.username,
+            muted_by: profile.username.toLowerCase(),
+            muted_user: key,
             is_muted: true,
-            updated_at: new Date().toISOString(),
+            muted_at: new Date().toISOString(),
+            unmuted_at: null,
           },
-          { onConflict: "muted_by,muted_user" }
+          { onConflict: "muted_user" }
         );
       } else {
         await (supabase.from("mute_status") as any)
-          .update({ is_muted: false, updated_at: new Date().toISOString() })
+          .update({ is_muted: false, unmuted_at: new Date().toISOString() })
           .ilike("muted_user", target.username);
       }
 
@@ -299,17 +300,18 @@ const Admin = () => {
       if (shouldBan) {
         await (supabase.from("banned_users") as any).upsert(
           {
-            banned_by: profile.username,
-            banned_user: target.username,
+            banned_by: profile.username.toLowerCase(),
+            banned_user: key,
             is_banned: true,
             reason: "Banned by admin",
-            updated_at: new Date().toISOString(),
+            banned_at: new Date().toISOString(),
+            unbanned_at: null,
           },
-          { onConflict: "banned_by,banned_user" }
+          { onConflict: "banned_user" }
         );
       } else {
         await (supabase.from("banned_users") as any)
-          .update({ is_banned: false, updated_at: new Date().toISOString() })
+          .update({ is_banned: false, unbanned_at: new Date().toISOString() })
           .ilike("banned_user", target.username);
       }
 
