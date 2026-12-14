@@ -1,7 +1,11 @@
 import type { Database as DB } from "@/integrations/supabase/types";
 
-export type Message = DB["public"]["Tables"]["messages"]["Row"];
+export type Message = DB["public"]["Tables"]["messages"]["Row"] & {
+  conversation_id?: string | null;
+};
 export type Reaction = DB["public"]["Tables"]["message_reactions"]["Row"];
+
+export type ApprovalStatus = "pending" | "approved" | "rejected";
 
 export interface UserProfile {
   id: string;
@@ -10,9 +14,47 @@ export interface UserProfile {
   email: string;
   avatar_url: string | null;
   is_admin: boolean;
+  approval_status?: ApprovalStatus;
   signup_order?: number | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export type ConversationType = "global" | "dm" | "group";
+export type ConversationFilter = "all" | "dm" | "group";
+
+export interface ConversationRow {
+  id: string;
+  type: "dm" | "group";
+  name: string | null;
+  description: string | null;
+  avatar_url: string | null;
+  created_by: string | null;
+  dm_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMemberRow {
+  conversation_id: string;
+  user_id: string;
+  role: "owner" | "admin" | "member";
+  joined_at: string;
+}
+
+export interface ConversationItem {
+  id: string; // "global" or conversation UUID
+  type: ConversationType;
+  title: string;
+  subtitle?: string;
+  description?: string | null;
+  avatarUrl?: string | null;
+  partner?: UserProfile;
+  createdBy?: string | null;
+  memberIds: string[];
+  lastMessagePreview?: string | null;
+  lastMessageAt?: string | null;
+  unreadCount: number;
 }
 
 export interface MessageRow {
@@ -29,6 +71,7 @@ export interface MessageUpdate {
   image_url?: string | null;
   reply_to_id?: string | null;
   file_type?: string | null;
+  conversation_id?: string | null;
 }
 
 export interface MessageInsert {
@@ -37,6 +80,7 @@ export interface MessageInsert {
   image_url?: string | null;
   reply_to_id?: string | null;
   file_type?: string | null;
+  conversation_id?: string | null;
 }
 
 export interface ChatBoxProps {

@@ -10,7 +10,8 @@ import {
   UserX, UserCheck, VolumeX, Hash, Sparkles, ImageIcon, HardDriveDownload, type LucideIcon,
 } from "lucide-react";
 import type { Message } from "./types";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
+import { loadDemoStore, subscribeDemoStore } from "@/lib/demoStore";
 import { YouTubeEmbed } from "./YouTubeEmbed";
 import { InstagramEmbed } from "./InstagramEmbed";
 import { PinterestEmbed, isPinterestUrl } from "./PinterestEmbed";
@@ -173,33 +174,50 @@ export const StorageIndicator = ({ inline = false }: { inline?: boolean }) => {
   const channelId = useRef(`storage-rt-${Math.random().toString(36).slice(2)}`);
 
   useEffect(() => {
+    const computeFromRows = (msgs: MessageRow[]) => {
+      let photoSize = 0, videoSize = 0, audioSize = 0, fileSize = 0;
+      let photoCount = 0, videoCount = 0, audioCount = 0, fileCount = 0;
+      let textCount = 0, textSize = 0;
+      for (const m of msgs) {
+        if (m.content) { textCount++; textSize += new Blob([m.content]).size; }
+        if (m.image_url) {
+          const ft = m.file_type || detectFileTypeFromUrl(m.image_url);
+          if (ft === "video") { videoCount++; videoSize += 5 * 1024 * 1024; }
+          else if (ft === "audio") { audioCount++; audioSize += 1 * 1024 * 1024; }
+          else if (["pdf", "doc", "xls", "ppt", "zip", "html", "txt", "code", "file"].includes(ft)) { fileCount++; fileSize += 1 * 1024 * 1024; }
+          else { photoCount++; photoSize += 500 * 1024; }
+        }
+      }
+      const totalBytes = textSize + photoSize + videoSize + audioSize + fileSize;
+      setStorageData({
+        totalMB: totalBytes / (1024 * 1024),
+        textCount, textMB: textSize / (1024 * 1024),
+        photoCount, photoMB: photoSize / (1024 * 1024),
+        videoCount, videoMB: videoSize / (1024 * 1024),
+        audioCount, audioMB: audioSize / (1024 * 1024),
+        fileCount, fileMB: fileSize / (1024 * 1024),
+      });
+    };
+
+    if (!isSupabaseConfigured) {
+      const refreshDemo = () => {
+        const store = loadDemoStore();
+        computeFromRows(
+          store.messages.map((m) => ({
+            content: m.content,
+            file_type: m.file_type,
+            image_url: m.image_url,
+          }))
+        );
+      };
+      refreshDemo();
+      return subscribeDemoStore(refreshDemo);
+    }
+
     const fetchStorage = async () => {
       try {
         const { data: msgs } = await supabase.from("messages").select("content, file_type, image_url");
-        let photoSize = 0, videoSize = 0, audioSize = 0, fileSize = 0;
-        let photoCount = 0, videoCount = 0, audioCount = 0, fileCount = 0;
-        let textCount = 0, textSize = 0;
-        if (msgs) {
-          for (const m of msgs as MessageRow[]) {
-            if (m.content) { textCount++; textSize += new Blob([m.content]).size; }
-            if (m.image_url) {
-              const ft = m.file_type || detectFileTypeFromUrl(m.image_url);
-              if (ft === "video") { videoCount++; videoSize += 5 * 1024 * 1024; }
-              else if (ft === "audio") { audioCount++; audioSize += 1 * 1024 * 1024; }
-              else if (["pdf", "doc", "xls", "ppt", "zip", "html", "txt", "code", "file"].includes(ft)) { fileCount++; fileSize += 1 * 1024 * 1024; }
-              else { photoCount++; photoSize += 500 * 1024; }
-            }
-          }
-        }
-        const totalBytes = textSize + photoSize + videoSize + audioSize + fileSize;
-        setStorageData({
-          totalMB: totalBytes / (1024 * 1024),
-          textCount, textMB: textSize / (1024 * 1024),
-          photoCount, photoMB: photoSize / (1024 * 1024),
-          videoCount, videoMB: videoSize / (1024 * 1024),
-          audioCount, audioMB: audioSize / (1024 * 1024),
-          fileCount, fileMB: fileSize / (1024 * 1024),
-        });
+        if (msgs) computeFromRows(msgs as MessageRow[]);
       } catch { /* ignore */ }
     };
     fetchStorage();
@@ -529,6 +547,7 @@ export const SlashCommandPopup = ({ onSelect, isAdmin, onClose }: { onSelect: (c
               {categories.map((cat) => {
                 const meta = CATEGORY_META[cat];
                 const Icon = meta.icon;
+                const isAiCat = cat === "ai";
                 return (
                   <button
                     key={cat}
@@ -537,10 +556,22 @@ export const SlashCommandPopup = ({ onSelect, isAdmin, onClose }: { onSelect: (c
                   >
                     <Icon className={`w-5 h-5 ${meta.tint}`} />
                     <span className="text-[11px] font-semibold text-white/90">{meta.label}</span>
-                    <span className="text-[9px] text-white/45">{grouped[cat].length} cmds</span>
+                    <span className="text-[9px] text-white/45">
+                      {isAiCat ? "Coming soon" : `${grouped[cat].length} cmds`}
+                    </span>
                   </button>
                 );
               })}
+            </div>
+          ) : activeCategory === "ai" ? (
+            <div className="p-4 text-center space-y-2">
+              <div className="w-9 h-9 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center mx-auto text-white/75">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <p className="text-xs font-semibold text-white">Syroo AI</p>
+              <p className="text-[11px] text-white/50 leading-relaxed">
+                AI replies and image generation are coming soon to Syroo.
+              </p>
             </div>
           ) : (
             <div className="p-1.5 overflow-y-auto flex flex-col gap-0.5">

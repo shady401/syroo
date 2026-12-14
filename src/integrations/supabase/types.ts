@@ -281,6 +281,7 @@ export type Database = {
       messages: {
         Row: {
           content: string | null
+          conversation_id: string | null
           created_at: string
           edited_at: string | null
           file_type: string | null
@@ -296,6 +297,7 @@ export type Database = {
         }
         Insert: {
           content?: string | null
+          conversation_id?: string | null
           created_at?: string
           edited_at?: string | null
           file_type?: string | null
@@ -311,6 +313,7 @@ export type Database = {
         }
         Update: {
           content?: string | null
+          conversation_id?: string | null
           created_at?: string
           edited_at?: string | null
           file_type?: string | null
@@ -363,6 +366,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          approval_status: string
           avatar_url: string | null
           created_at: string
           email: string
@@ -374,6 +378,7 @@ export type Database = {
           username: string
         }
         Insert: {
+          approval_status?: string
           avatar_url?: string | null
           created_at?: string
           email: string
@@ -385,6 +390,7 @@ export type Database = {
           username: string
         }
         Update: {
+          approval_status?: string
           avatar_url?: string | null
           created_at?: string
           email?: string

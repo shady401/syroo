@@ -48,7 +48,7 @@ const CURATED_SEEDS = [
 
 export const buildDiceBearUrl = (style: string, seed: string): string => {
   const safeStyle = encodeURIComponent(style);
-  const safeSeed = encodeURIComponent(seed.trim() || "dyno");
+  const safeSeed = encodeURIComponent(seed.trim() || "syroo");
   return `https://api.dicebear.com/9.x/${safeStyle}/svg?seed=${safeSeed}`;
 };
 
@@ -56,7 +56,7 @@ export const getRandomAvatarUrl = (seedHint?: string): string => {
   const randomStyle =
     AVATAR_STYLES[Math.floor(Math.random() * AVATAR_STYLES.length)]?.id || "bottts-neutral";
   const entropy = Math.random().toString(36).slice(2, 8);
-  const cleanHint = (seedHint || "dyno").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "dyno";
+  const cleanHint = (seedHint || "syroo").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) || "syroo";
   return buildDiceBearUrl(randomStyle, `${cleanHint}-${entropy}`);
 };
 
@@ -65,7 +65,7 @@ export const getSuggestedAvatarList = (
   batch: number,
   seedHint?: string
 ): SuggestedAvatar[] => {
-  const baseHint = (seedHint || "dyno").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12) || "dyno";
+  const baseHint = (seedHint || "syroo").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 12) || "syroo";
 
   if (styleFilter === "all") {
     // Show 2 distinct icons from every supported DiceBear style (20 total)

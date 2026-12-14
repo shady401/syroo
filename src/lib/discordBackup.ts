@@ -164,10 +164,10 @@ export async function backupToDiscord(opts: BackupOptions): Promise<boolean> {
   if (toBackup.length === 0) {
     prog(60, "No matching messages…");
     const ok = await postArchivePayload(token, {
-      username: "Dyno Backup",
+      username: "Syroo Backup",
       embeds: [
         {
-          title: "Dyno Global Chat Backup — Empty",
+          title: "Syroo Chat Backup — Empty",
           description: `**${esc(clearedBy)}** ran \`${trigger}\`, with 0 matching messages.`,
           color: COLOR.empty,
           timestamp: new Date().toISOString(),
@@ -195,10 +195,10 @@ export async function backupToDiscord(opts: BackupOptions): Promise<boolean> {
 
   prog(5, "Sending archive summary…");
   const headerOk = await postArchivePayload(token, {
-    username: "Dyno Backup",
+    username: "Syroo Backup",
     embeds: [
       {
-        title: "Dyno Global Chat Archive",
+        title: "Syroo Chat Archive",
         description: [
           `**Triggered by:** ${esc(clearedBy)}`,
           `**Action:** \`${trigger}\``,
@@ -217,7 +217,7 @@ export async function backupToDiscord(opts: BackupOptions): Promise<boolean> {
         ].join("\n"),
         color: COLOR.header,
         timestamp: new Date().toISOString(),
-        footer: { text: "Dyno Global Chat · Vercel Serverless Backup" },
+        footer: { text: "Syroo Chat · Vercel Serverless Backup" },
       },
     ],
   });
@@ -295,13 +295,13 @@ export async function backupToDiscord(opts: BackupOptions): Promise<boolean> {
 
   prog(96, "Finalizing archive…");
   await postArchivePayload(token, {
-    username: "Dyno Backup",
+    username: "Syroo Backup",
     embeds: [
       {
         description: `Archive complete — **${total}** items backed up by **${esc(clearedBy)}** (\`${trigger}\`).`,
         color: COLOR.done,
         timestamp: new Date().toISOString(),
-        footer: { text: "Dyno Global Chat" },
+        footer: { text: "Syroo Chat" },
       },
     ],
   });

@@ -67,7 +67,7 @@ export default async function handler(req: any, res: any) {
   const avatarUrl =
     rawAvatarUrl.length <= 500 && /^https:\/\//i.test(rawAvatarUrl)
       ? rawAvatarUrl
-      : buildFallbackAvatarUrl(username || "dyno");
+      : buildFallbackAvatarUrl(username || "syroo");
 
   if (fullName.length < 2 || fullName.length > 40) {
     res.status(400).json({ error: "Enter your full name (2–40 characters)." });

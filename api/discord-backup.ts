@@ -269,7 +269,7 @@ export default async function handler(req: any, res: any) {
       }
       const safePayload = {
         content: typeof body.content === "string" ? body.content.slice(0, 1900) : undefined,
-        username: typeof body.username === "string" ? body.username.slice(0, 80) : "Dyno Backup",
+        username: typeof body.username === "string" ? body.username.slice(0, 80) : "Syroo Backup",
         avatar_url: typeof body.avatar_url === "string" && body.avatar_url.startsWith("https://") ? body.avatar_url : undefined,
         embeds: Array.isArray(body.embeds) ? body.embeds.slice(0, 10) : undefined,
         allowed_mentions: { parse: [] as string[] },

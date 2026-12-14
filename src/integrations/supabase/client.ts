@@ -2,8 +2,16 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://placeholder.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || 'placeholder-anon-key';
+const RAW_SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const RAW_SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
+
+export const isSupabaseConfigured =
+  Boolean(RAW_SUPABASE_URL) &&
+  Boolean(RAW_SUPABASE_KEY) &&
+  !RAW_SUPABASE_URL.includes('placeholder.supabase.co');
+
+const SUPABASE_URL = RAW_SUPABASE_URL || 'https://placeholder.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = RAW_SUPABASE_KEY || 'placeholder-anon-key';
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";

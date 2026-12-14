@@ -1,7 +1,8 @@
-import { useState, useRef } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useState } from "react";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { getRandomAvatarUrl } from "@/lib/avatarApi";
-import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2, Lock } from "lucide-react";
+import { demoSignIn, demoSignUp } from "@/lib/demoStore";
+import { Eye, EyeOff, ArrowRight, ShieldCheck, CheckCircle2 } from "lucide-react";
 
 interface LoginPageProps {
   onLogin: () => void;
@@ -9,26 +10,7 @@ interface LoginPageProps {
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 
-const isValidTimePin = (input: string): boolean => {
-  const digits = input.replace(/\D/g, "");
-  if (digits.length !== 4) return false;
-  const now = new Date();
-  const h = now.getHours();
-  const m = now.getMinutes();
-  const hh = String(h).padStart(2, "0");
-  const mm = String(m).padStart(2, "0");
-
-  if (digits === `${hh}${mm}`) return true;
-  if (h >= 1 && h <= 9 && digits === `${h}${mm}0`) return true;
-  return false;
-};
-
 const LoginPage = ({ onLogin }: LoginPageProps) => {
-  const [pinUnlocked, setPinUnlocked] = useState(false);
-  const [pin, setPin] = useState("");
-  const [pinError, setPinError] = useState(false);
-  const pinInputRef = useRef<HTMLInputElement | null>(null);
-
   const [mode, setMode] = useState<"signin" | "signup">("signin");
 
   // Sign In fields
@@ -65,6 +47,17 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
     setNotice("");
 
     try {
+      if (!isSupabaseConfigured) {
+        const res = demoSignIn(trimmed, password);
+        if (res.error) {
+          setError(res.error);
+          setLoading(false);
+          return;
+        }
+        onLogin();
+        return;
+      }
+
       let resolvedEmail = trimmed.toLowerCase();
 
       if (!trimmed.includes("@")) {
@@ -132,7 +125,26 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
     setNotice("");
 
     try {
-      // Check username availability if profiles table is reachable
+      const randomAvatarUrl = getRandomAvatarUrl(cleanUsername);
+
+      if (!isSupabaseConfigured) {
+        const res = demoSignUp({
+          full_name: cleanName,
+          username: cleanUsername,
+          email: cleanEmail,
+          password: signupPassword,
+          avatar_url: randomAvatarUrl,
+        });
+        if (res.error) {
+          setError(res.error);
+          setLoading(false);
+          return;
+        }
+        onLogin();
+        return;
+      }
+
+      // Check username availability
       const { data: existingEmail } = await supabase.rpc("resolve_login_email", {
         p_identifier: cleanUsername,
       });
@@ -141,8 +153,6 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         setLoading(false);
         return;
       }
-
-      const randomAvatarUrl = getRandomAvatarUrl(cleanUsername);
 
       // 1. Try serverless instant signup (creates pre-confirmed account when SUPABASE_SERVICE_ROLE_KEY is configured)
       let createdViaServer = false;
@@ -176,7 +186,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
           password: signupPassword,
         });
         if (loginErr) {
-          setError(loginErr.message || "Account created, please sign in.");
+          setNotice("Account submitted for admin approval. Sign in to check your status.");
           setMode("signin");
           setIdentifier(cleanUsername);
           setLoading(false);
@@ -186,7 +196,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         return;
       }
 
-      // 2. Standard client signup (works instantly when Confirm Email is disabled or auto-confirm SQL trigger is installed)
+      // 2. Standard client signup
       const { data, error: signUpErr } = await supabase.auth.signUp({
         email: cleanEmail,
         password: signupPassword,
@@ -210,7 +220,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         return;
       }
 
-      // 3. Auto-sign-in immediately (succeeds when the auto-confirm SQL trigger confirmed the row on insert)
+      // 3. Auto-sign-in immediately so user lands on Pending Approval screen
       const { error: autoLoginErr } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password: signupPassword,
@@ -221,103 +231,19 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         return;
       }
 
-      setError(
+      setNotice(
         autoLoginErr.message?.toLowerCase().includes("confirm")
-          ? "Disable 'Confirm email' in Supabase Auth → Providers → Email (or run the auto-confirm SQL migration) for instant sign-up."
-          : autoLoginErr.message || "Could not sign in automatically."
+          ? "Account created! Confirm your email or ask the admin to approve your account."
+          : autoLoginErr.message || "Account created and awaiting admin approval."
       );
+      setMode("signin");
+      setIdentifier(cleanUsername);
       setLoading(false);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Sign up failed.");
       setLoading(false);
     }
   };
-
-  const verifyPinCode = (code: string) => {
-    if (isValidTimePin(code)) {
-      setPinError(false);
-      setPinUnlocked(true);
-    } else {
-      setPinError(true);
-      setPin("");
-      requestAnimationFrame(() => pinInputRef.current?.focus());
-    }
-  };
-
-  const handlePinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    verifyPinCode(pin);
-  };
-
-  if (!pinUnlocked) {
-    return (
-      <div className="min-h-screen w-full bg-black text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
-        <div className="seamless-pattern" />
-
-        <div className="w-full max-w-[360px] relative z-10">
-          <div className="flex flex-col items-center text-center mb-8">
-            <img
-              src="/dyno-logo-full.svg"
-              alt="Dyno"
-              className="h-11 w-auto select-none"
-              draggable={false}
-            />
-          </div>
-
-          <form
-            onSubmit={handlePinSubmit}
-            className="bg-[#0a0a0a] border border-white/15 rounded-2xl p-6 sm:p-7 space-y-5"
-          >
-            <div className="flex flex-col items-center text-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center">
-                <Lock className="w-4 h-4 text-white" />
-              </div>
-              <h1 className="text-base font-semibold tracking-tight text-white">
-                Enter PIN
-              </h1>
-            </div>
-
-            <div>
-              <input
-                ref={pinInputRef}
-                type="password"
-                inputMode="numeric"
-                autoComplete="off"
-                autoFocus
-                value={pin}
-                onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
-                  setPin(digits);
-                  setPinError(false);
-                }}
-                aria-label="PIN"
-                className={`w-full px-4 py-3 text-center text-lg tracking-[0.4em] font-semibold rounded-xl bg-black border outline-none transition-colors ${
-                  pinError
-                    ? "border-red-500/60 focus:border-red-400"
-                    : "border-white/15 focus:border-white"
-                }`}
-              />
-            </div>
-
-            {pinError && (
-              <p className="text-center text-xs text-red-400" role="alert">
-                Incorrect PIN
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={pin.length < 4}
-              className="w-full py-2.5 px-4 rounded-xl bg-white text-black font-semibold text-sm hover:bg-neutral-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"
-            >
-              <span>Continue</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen w-full bg-black text-white flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
@@ -327,13 +253,13 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
         {/* Brand header */}
         <div className="flex flex-col items-center text-center mb-8">
           <img
-            src="/dyno-logo-full.svg"
-            alt="Dyno"
-            className="h-12 w-auto select-none mb-4"
+            src="/syroo-logo-full.svg"
+            alt="Syroo"
+            className="h-12 w-auto select-none mb-3.5"
             draggable={false}
           />
           <p className="text-sm text-neutral-400">
-            Global real-time chat. Pure monochrome.
+            Global, personal &amp; group messaging. Pure monochrome.
           </p>
         </div>
 
@@ -344,7 +270,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
             <button
               type="button"
               onClick={() => switchMode("signin")}
-              className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 mode === "signin"
                   ? "bg-white text-black"
                   : "text-neutral-400 hover:text-white"
@@ -355,7 +281,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
             <button
               type="button"
               onClick={() => switchMode("signup")}
-              className={`py-2 text-xs font-semibold rounded-lg transition-colors ${
+              className={`py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                 mode === "signup"
                   ? "bg-white text-black"
                   : "text-neutral-400 hover:text-white"
@@ -382,12 +308,16 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
           )}
 
           {mode === "signin" ? (
-            <form onSubmit={handleSignIn} className="space-y-4">
+            <form onSubmit={handleSignIn} className="space-y-4" noValidate>
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signin-identifier"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Username or Email
                 </label>
                 <input
+                  id="signin-identifier"
                   type="text"
                   autoComplete="username"
                   value={identifier}
@@ -399,11 +329,15 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
               </div>
 
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signin-password"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Password
                 </label>
                 <div className="relative">
                   <input
+                    id="signin-password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
                     value={password}
@@ -415,7 +349,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white transition-colors p-1"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -439,12 +373,16 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
               </button>
             </form>
           ) : (
-            <form onSubmit={handleSignUp} className="space-y-3.5">
+            <form onSubmit={handleSignUp} className="space-y-3.5" noValidate>
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signup-fullname"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Display Name
                 </label>
                 <input
+                  id="signup-fullname"
                   type="text"
                   autoComplete="name"
                   value={fullName}
@@ -457,7 +395,10 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
               </div>
 
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signup-username"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Username
                 </label>
                 <div className="relative">
@@ -465,6 +406,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
                     @
                   </span>
                   <input
+                    id="signup-username"
                     type="text"
                     autoComplete="username"
                     value={username}
@@ -481,10 +423,14 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
               </div>
 
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signup-email"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Email
                 </label>
                 <input
+                  id="signup-email"
                   type="email"
                   autoComplete="email"
                   value={email}
@@ -496,11 +442,15 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
               </div>
 
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-neutral-400 mb-1.5 font-medium">
+                <label
+                  htmlFor="signup-password"
+                  className="block text-xs font-medium text-neutral-300 mb-1.5"
+                >
                   Password
                 </label>
                 <div className="relative">
                   <input
+                    id="signup-password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     value={signupPassword}
@@ -512,7 +462,7 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-white transition-colors p-1"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -535,9 +485,9 @@ const LoginPage = ({ onLogin }: LoginPageProps) => {
                 )}
               </button>
 
-              <p className="text-[11px] text-neutral-500 flex items-center justify-center gap-1.5 pt-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-neutral-400" />
-                First registered account receives Admin access automatically.
+              <p className="text-[11px] text-neutral-400 flex items-center justify-center gap-1.5 pt-1 text-center">
+                <ShieldCheck className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                <span>New accounts require Admin approval before entering Syroo.</span>
               </p>
             </form>
           )}

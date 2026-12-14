@@ -19,7 +19,7 @@ const BannedPage = ({ userDisplayName, reason, bannedBy, onLogout }: BannedPageP
           </div>
 
           <h1 className="text-2xl font-bold text-white mb-2">Access Denied</h1>
-          <p className="text-sm text-neutral-400">You have been banned from Dyno Global Chat</p>
+          <p className="text-sm text-neutral-400">You have been banned from Syroo</p>
         </div>
 
         <div className="rounded-2xl p-6 mb-6 text-left bg-[#0a0a0a] border border-white/15">
@@ -54,7 +54,7 @@ const BannedPage = ({ userDisplayName, reason, bannedBy, onLogout }: BannedPageP
         </div>
 
         <p className="text-xs text-neutral-500 mb-6">
-          If you believe this is a mistake, please contact the Dyno administrator.
+          If you believe this is a mistake, please contact the Syroo administrator.
         </p>
 
         <button

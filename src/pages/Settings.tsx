@@ -6,7 +6,9 @@ import { AVATAR_STYLES, getRandomAvatarUrl, getSuggestedAvatarList } from "@/lib
 import type { UserProfile } from "@/components/chat/types";
 import { UserAvatar } from "@/components/chat/UserAvatar";
 import BannedPage from "@/components/BannedPage";
+import PendingApprovalPage from "@/components/PendingApprovalPage";
 import { SettingsSkeleton } from "@/components/ChatSkeleton";
+import { isApprovedProfile } from "@/lib/chatLogic";
 import {
   ArrowLeft,
   Camera,
@@ -33,7 +35,7 @@ const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
 
 const Settings = () => {
   const navigate = useNavigate();
-  const { user, profile, setProfile, loading, isBanned, banInfo, handleLogout } = useAuth();
+  const { user, profile, setProfile, refreshProfile, loading, isBanned, banInfo, handleLogout } = useAuth();
 
   const [activeSection, setActiveSection] = useState<SettingsSection>("profile");
   const [fullName, setFullName] = useState(profile?.full_name || "");
@@ -215,6 +217,16 @@ const Settings = () => {
         userDisplayName={`${profile.full_name} (@${profile.username})`}
         reason={banInfo.reason}
         bannedBy={banInfo.banned_by}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (!isApprovedProfile(profile)) {
+    return (
+      <PendingApprovalPage
+        profile={profile}
+        onRefresh={refreshProfile}
         onLogout={handleLogout}
       />
     );
@@ -514,7 +526,7 @@ const Settings = () => {
               Account Settings
             </h1>
             <p className="text-sm text-neutral-400 mt-1.5">
-              Manage your public profile, sign-in email, and password for Dyno.
+              Manage your public profile, sign-in email, and password for Syroo.
             </p>
           </div>
 
@@ -525,7 +537,7 @@ const Settings = () => {
               <div>
                 <h2 className="text-lg font-semibold text-white">Public Profile</h2>
                 <p className="text-sm text-neutral-400 mt-1">
-                  This information is visible to other members in Dyno Global Chat.
+                  This information is visible to other members in Syroo.
                 </p>
               </div>
 

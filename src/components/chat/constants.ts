@@ -31,8 +31,8 @@ export const ADMIN_SLASH_COMMANDS = [
 ];
 
 export const AI_COMMANDS = [
-  { command: "@ai ", description: "Ask AI a question — text reply" },
-  { command: "@ai-image ", description: "Generate an image with AI" },
+  { command: "@ai ", description: "Syroo AI assistant — Coming soon" },
+  { command: "@ai-image ", description: "Syroo AI image generator — Coming soon" },
 ];
 
 export const SLASH_COMMANDS = [

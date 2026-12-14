@@ -1,6 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { getRandomAvatarUrl } from "@/lib/avatarApi";
+import {
+  loadDemoStore,
+  getDemoSessionUserId,
+  setDemoSessionUserId,
+  subscribeDemoStore,
+} from "@/lib/demoStore";
 import type { UserProfile } from "@/components/chat/types";
 import type { User } from "@supabase/supabase-js";
 
@@ -26,6 +32,7 @@ const buildFallbackProfile = (u: User): UserProfile => {
     email,
     avatar_url: metaAvatar,
     is_admin: false,
+    approval_status: "pending",
   };
 };
 
@@ -38,6 +45,7 @@ interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   setProfile: (profile: UserProfile) => void;
+  refreshProfile: () => Promise<void>;
   loading: boolean;
   isBanned: boolean;
   banInfo: BanInfo;
@@ -55,7 +63,64 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [isBanned, setIsBanned] = useState(false);
   const [banInfo, setBanInfo] = useState<BanInfo>({});
 
+  // Sync preview session when Supabase env vars are not configured
+  const syncDemoAuth = useCallback(() => {
+    const store = loadDemoStore();
+    const params = new URLSearchParams(window.location.search);
+    let uid = getDemoSessionUserId();
+
+    if (!uid && params.get("autostart") === "1") {
+      const adminProfile = store.profiles.find((p) => p.is_admin) || store.profiles[0];
+      if (adminProfile) {
+        uid = adminProfile.id;
+        setDemoSessionUserId(uid);
+      }
+    }
+
+    if (!uid) {
+      setUser(null);
+      setProfileState(null);
+      setIsBanned(false);
+      setBanInfo({});
+      setAuthLoading(false);
+      setProfileLoading(false);
+      return;
+    }
+
+    const found = store.profiles.find((p) => p.id === uid) || null;
+    if (!found) {
+      setDemoSessionUserId(null);
+      setUser(null);
+      setProfileState(null);
+      setAuthLoading(false);
+      return;
+    }
+
+    setUser({ id: found.id, email: found.email } as User);
+    setProfileState(found);
+    if (!found.is_admin) {
+      const ban = store.bannedUsers[found.username.toLowerCase()];
+      if (ban) {
+        setIsBanned(true);
+        setBanInfo({ reason: ban.reason, banned_by: ban.banned_by });
+      } else {
+        setIsBanned(false);
+        setBanInfo({});
+      }
+    } else {
+      setIsBanned(false);
+      setBanInfo({});
+    }
+    setAuthLoading(false);
+    setProfileLoading(false);
+  }, []);
+
   useEffect(() => {
+    if (!isSupabaseConfigured) {
+      syncDemoAuth();
+      return subscribeDemoStore(syncDemoAuth);
+    }
+
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -73,9 +138,73 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     });
 
     return () => subscription.unsubscribe();
+  }, [syncDemoAuth]);
+
+  const fetchSupabaseProfile = useCallback(async (u: User): Promise<UserProfile | null> => {
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("*")
+        .eq("id", u.id)
+        .maybeSingle();
+
+      if (data) {
+        let loadedProfile = data as UserProfile;
+        const explicitlyRemoved = u.user_metadata?.avatar_removed === true;
+        if (!loadedProfile.avatar_url && !explicitlyRemoved) {
+          const metaUrl =
+            typeof u.user_metadata?.avatar_url === "string" &&
+            u.user_metadata.avatar_url.trim()
+              ? u.user_metadata.avatar_url.trim()
+              : "";
+          const assignedAvatar = metaUrl || getRandomAvatarUrl(loadedProfile.username);
+          const { data: updatedProfile } = await supabase
+            .from("profiles")
+            .update({ avatar_url: assignedAvatar })
+            .eq("id", u.id)
+            .select("*")
+            .maybeSingle();
+          if (updatedProfile) {
+            loadedProfile = updatedProfile as UserProfile;
+          } else {
+            loadedProfile = { ...loadedProfile, avatar_url: assignedAvatar };
+          }
+          if (!metaUrl) {
+            supabase.auth
+              .updateUser({ data: { avatar_url: assignedAvatar } })
+              .catch(() => {});
+          }
+        }
+        return loadedProfile;
+      }
+
+      const fallback = buildFallbackProfile(u);
+      if (!error) {
+        const { data: inserted } = await supabase
+          .from("profiles")
+          .insert({
+            id: fallback.id,
+            username: fallback.username,
+            full_name: fallback.full_name,
+            email: fallback.email,
+            avatar_url: fallback.avatar_url,
+            is_admin: false,
+            approval_status: "pending",
+          })
+          .select("*")
+          .maybeSingle();
+
+        return (inserted as UserProfile) || fallback;
+      }
+      return fallback;
+    } catch {
+      return buildFallbackProfile(u);
+    }
   }, []);
 
   useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
     if (!user) {
       setProfileState(null);
       setProfileLoading(false);
@@ -85,83 +214,12 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     let cancelled = false;
     setProfileLoading(true);
 
-    const loadProfile = async () => {
-      try {
-        const { data, error } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", user.id)
-          .maybeSingle();
-
-        if (!cancelled && data) {
-          let loadedProfile = data as UserProfile;
-          const explicitlyRemoved = user.user_metadata?.avatar_removed === true;
-          if (!loadedProfile.avatar_url && !explicitlyRemoved) {
-            const metaUrl =
-              typeof user.user_metadata?.avatar_url === "string" &&
-              user.user_metadata.avatar_url.trim()
-                ? user.user_metadata.avatar_url.trim()
-                : "";
-            const assignedAvatar = metaUrl || getRandomAvatarUrl(loadedProfile.username);
-            const { data: updatedProfile } = await supabase
-              .from("profiles")
-              .update({ avatar_url: assignedAvatar })
-              .eq("id", user.id)
-              .select("*")
-              .maybeSingle();
-            if (updatedProfile) {
-              loadedProfile = updatedProfile as UserProfile;
-            } else {
-              loadedProfile = { ...loadedProfile, avatar_url: assignedAvatar };
-            }
-            if (!metaUrl) {
-              supabase.auth
-                .updateUser({ data: { avatar_url: assignedAvatar } })
-                .catch(() => {});
-            }
-          }
-          if (!cancelled) {
-            setProfileState(loadedProfile);
-            setProfileLoading(false);
-          }
-          return;
-        }
-
-        const fallback = buildFallbackProfile(user);
-        if (!error) {
-          const { data: inserted } = await supabase
-            .from("profiles")
-            .insert({
-              id: fallback.id,
-              username: fallback.username,
-              full_name: fallback.full_name,
-              email: fallback.email,
-              avatar_url: fallback.avatar_url,
-              is_admin: false,
-            })
-            .select("*")
-            .maybeSingle();
-
-          if (!cancelled) {
-            setProfileState((inserted as UserProfile) || fallback);
-            setProfileLoading(false);
-            return;
-          }
-        }
-
-        if (!cancelled) {
-          setProfileState(fallback);
-          setProfileLoading(false);
-        }
-      } catch {
-        if (!cancelled) {
-          setProfileState(buildFallbackProfile(user));
-          setProfileLoading(false);
-        }
+    fetchSupabaseProfile(user).then((loaded) => {
+      if (!cancelled && loaded) {
+        setProfileState(loaded);
+        setProfileLoading(false);
       }
-    };
-
-    loadProfile();
+    });
 
     const channel = supabase
       .channel(`my-profile-${user.id}`)
@@ -180,10 +238,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user, fetchSupabaseProfile]);
 
   useEffect(() => {
-    if (!profile) return;
+    if (!isSupabaseConfigured || !profile) return;
     if (profile.is_admin) {
       setIsBanned(false);
       setBanInfo({});
@@ -219,7 +277,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     checkBanStatus();
 
     const channel = supabase
-      .channel("index-ban-rt")
+      .channel("syroo-index-ban-rt")
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "banned_users" },
@@ -244,7 +302,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       .subscribe();
 
     const modChannel = supabase
-      .channel("dyno-moderation-rt")
+      .channel("syroo-moderation-rt")
       .on("broadcast", { event: "moderation" }, (payload) => {
         const evt = payload.payload as
           | { action?: string; targetUsername?: string; targetUserId?: string; reason?: string; actor?: string }
@@ -273,10 +331,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
   }, [profile]);
 
+  const refreshProfile = useCallback(async () => {
+    if (!isSupabaseConfigured) {
+      syncDemoAuth();
+      return;
+    }
+    if (!user) return;
+    const loaded = await fetchSupabaseProfile(user);
+    if (loaded) setProfileState(loaded);
+  }, [user, fetchSupabaseProfile, syncDemoAuth]);
+
   const handleLogout = useCallback(async () => {
     Object.keys(sessionStorage)
       .filter((k) => k.startsWith("login_recorded_"))
       .forEach((k) => sessionStorage.removeItem(k));
+    if (!isSupabaseConfigured) {
+      setDemoSessionUserId(null);
+      setUser(null);
+      setProfileState(null);
+      setIsBanned(false);
+      return;
+    }
     await supabase.auth.signOut();
     setUser(null);
     setProfileState(null);
@@ -300,6 +375,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         user,
         profile,
         setProfile,
+        refreshProfile,
         loading,
         isBanned,
         banInfo,
