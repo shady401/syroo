@@ -487,4 +487,85 @@ export function parseMessageMentions(text: string): MentionSegment[] {
   return segments;
 }
 
+/**
+ * Computes which closed conversations contain at least one unread message from someone else
+ * that explicitly mentions `@currentUsername` or `@all`.
+ */
+export function computeUnreadMentionByConv(
+  messages: Array<{
+    sender_id: string;
+    content?: string | null;
+    created_at: string;
+    conversation_id?: string | null;
+  }>,
+  currentUserId: string,
+  currentUsername: string,
+  lastSeenByConv: Record<string, number>,
+  openConversationId: string | null
+): Record<string, boolean> {
+  const result: Record<string, boolean> = {};
+  const myHandle = normalizeUsername(currentUsername);
+
+  for (const msg of messages) {
+    if (!msg.content || msg.sender_id === currentUserId) continue;
+    const convKey = getConversationKey(msg.conversation_id);
+    if (openConversationId && convKey === openConversationId) continue;
+    if (result[convKey]) continue;
+
+    const msgTs = new Date(msg.created_at).getTime();
+    if (Number.isNaN(msgTs)) continue;
+    const seenTs = lastSeenByConv[convKey] ?? 0;
+    if (msgTs <= seenTs) continue;
+
+    const segments = parseMessageMentions(msg.content);
+    const mentionsMeOrAll = segments.some(
+      (s) =>
+        s.type === "mention" &&
+        (s.handle === "all" || (myHandle.length > 0 && s.handle === myHandle))
+    );
+    if (mentionsMeOrAll) {
+      result[convKey] = true;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Maps each conversation ID to strictly member-verified typing users inside THAT conversation only.
+ * Prevents typing from ever leaking into other chats in the sidebar list.
+ */
+export function getTypingUsersByConversation(
+  entries: TypingPresenceEntry[],
+  conversations: Array<{ id: string; memberIds: string[] }>,
+  currentUserId: string
+): Record<string, Array<{ id: string; name: string }>> {
+  const membersByConv = new Map<string, Set<string>>();
+  for (const conv of conversations) {
+    membersByConv.set(conv.id, new Set(conv.memberIds));
+  }
+
+  const byConv: Record<string, Array<{ id: string; name: string }>> = {};
+  const seenPerConv = new Map<string, Set<string>>();
+
+  for (const entry of entries) {
+    if (!entry?.id || !entry.conversationId || entry.id === currentUserId) continue;
+    const allowed = membersByConv.get(entry.conversationId);
+    if (!allowed || !allowed.has(entry.id)) continue;
+
+    if (!seenPerConv.has(entry.conversationId)) {
+      seenPerConv.set(entry.conversationId, new Set());
+    }
+    const seen = seenPerConv.get(entry.conversationId)!;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+
+    if (!byConv[entry.conversationId]) byConv[entry.conversationId] = [];
+    byConv[entry.conversationId].push({ id: entry.id, name: entry.name });
+  }
+
+  return byConv;
+}
+
+
 

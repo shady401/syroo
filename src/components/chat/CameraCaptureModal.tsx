@@ -49,7 +49,9 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const fallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const photoFallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const videoFallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
 
   const stopStream = useCallback(() => {
     if (timerRef.current) {
@@ -211,10 +213,11 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
     chunksRef.current = [];
     const preferredTypes = [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/mp4",
       "video/webm;codecs=vp9,opus",
       "video/webm;codecs=vp8,opus",
       "video/webm",
-      "video/mp4",
     ];
     const supportedType = preferredTypes.find(
       (t) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t)
@@ -254,7 +257,7 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
 
   const handleFallbackFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (fallbackInputRef.current) fallbackInputRef.current.value = "";
+    e.target.value = "";
     if (!file) return;
     stopStream();
     setCapturedFile(file);
@@ -356,22 +359,32 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               >
                 Retry Live Camera
               </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => photoFallbackInputRef.current?.click()}
+                  className="h-10 rounded-xl border border-white/15 text-xs font-medium text-white hover:bg-white/10 transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Take Photo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => videoFallbackInputRef.current?.click()}
+                  className="h-10 rounded-xl border border-white/15 text-xs font-medium text-white hover:bg-white/10 transition-colors inline-flex items-center justify-center gap-1.5"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>Record Video</span>
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() => fallbackInputRef.current?.click()}
-                className="w-full h-10 rounded-xl border border-white/15 text-xs font-medium text-white hover:bg-white/10 transition-colors inline-flex items-center justify-center gap-2"
+                onClick={() => galleryInputRef.current?.click()}
+                className="w-full h-9 rounded-xl text-xs font-medium text-neutral-300 hover:text-white hover:bg-white/10 transition-colors inline-flex items-center justify-center gap-1.5"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Capture or Choose Photo / Video</span>
+                <span>Choose from Device Gallery</span>
               </button>
-              <input
-                ref={fallbackInputRef}
-                type="file"
-                accept="image/*,video/*"
-                capture="environment"
-                onChange={handleFallbackFilePick}
-                className="hidden"
-              />
             </div>
           </div>
         ) : (
@@ -484,37 +497,86 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
               </button>
             </div>
 
-            {/* Shutter / Record Button */}
-            {mode === "photo" ? (
+            {/* Shutter / Record Row with Quick Gallery Upload */}
+            <div className="w-full flex items-center justify-center gap-8">
               <button
                 type="button"
-                data-testid="camera-shutter-btn"
-                disabled={!cameraReady}
-                onClick={handleCapturePhoto}
-                aria-label="Take photo"
-                className="w-16 h-16 rounded-full border-4 border-white/80 p-1 flex items-center justify-center hover:scale-105 active:scale-95 disabled:opacity-40 transition-transform"
+                disabled={isRecordingVideo}
+                onClick={() => galleryInputRef.current?.click()}
+                aria-label="Choose from gallery"
+                title="Choose from gallery"
+                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 flex items-center justify-center transition-colors"
               >
-                <span className="w-full h-full rounded-full bg-white block" />
+                <Upload className="w-4 h-4 text-white" />
               </button>
-            ) : (
+
+              {mode === "photo" ? (
+                <button
+                  type="button"
+                  data-testid="camera-shutter-btn"
+                  disabled={!cameraReady}
+                  onClick={handleCapturePhoto}
+                  aria-label="Take photo"
+                  className="w-16 h-16 rounded-full border-4 border-white/80 p-1 flex items-center justify-center hover:scale-105 active:scale-95 disabled:opacity-40 transition-transform"
+                >
+                  <span className="w-full h-full rounded-full bg-white block" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="camera-record-btn"
+                  disabled={!cameraReady}
+                  onClick={handleToggleVideoRecord}
+                  aria-label={isRecordingVideo ? "Stop recording video" : "Start recording video"}
+                  className="w-16 h-16 rounded-full border-4 border-white/80 p-1 flex items-center justify-center hover:scale-105 active:scale-95 disabled:opacity-40 transition-transform"
+                >
+                  {isRecordingVideo ? (
+                    <Square className="w-6 h-6 fill-red-500 text-red-500" />
+                  ) : (
+                    <span className="w-full h-full rounded-full bg-red-500 block" />
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
-                data-testid="camera-record-btn"
-                disabled={!cameraReady}
-                onClick={handleToggleVideoRecord}
-                aria-label={isRecordingVideo ? "Stop recording video" : "Start recording video"}
-                className="w-16 h-16 rounded-full border-4 border-white/80 p-1 flex items-center justify-center hover:scale-105 active:scale-95 disabled:opacity-40 transition-transform"
+                disabled={isRecordingVideo}
+                onClick={() => setFacingMode((f) => (f === "environment" ? "user" : "environment"))}
+                aria-label="Flip camera"
+                title="Flip camera"
+                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 flex items-center justify-center transition-colors"
               >
-                {isRecordingVideo ? (
-                  <Square className="w-6 h-6 fill-red-500 text-red-500" />
-                ) : (
-                  <span className="w-full h-full rounded-full bg-red-500 block" />
-                )}
+                <RefreshCw className="w-4 h-4 text-white" />
               </button>
-            )}
+            </div>
           </div>
         )}
       </div>
+
+      {/* Hidden Device Capture & Gallery Inputs */}
+      <input
+        ref={photoFallbackInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleFallbackFilePick}
+        className="hidden"
+      />
+      <input
+        ref={videoFallbackInputRef}
+        type="file"
+        accept="video/*"
+        capture="environment"
+        onChange={handleFallbackFilePick}
+        className="hidden"
+      />
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*,video/*"
+        onChange={handleFallbackFilePick}
+        className="hidden"
+      />
     </div>
   );
 };

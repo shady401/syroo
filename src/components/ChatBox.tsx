@@ -81,6 +81,8 @@ import {
   extractMentionQuery,
   getMentionCandidates,
   applyMentionSelection,
+  computeUnreadMentionByConv,
+  getTypingUsersByConversation,
   type TypingPresenceEntry,
   type ConversationReadReceipt,
   type MentionMatch,
@@ -217,6 +219,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   useEffect(() => {
     openConversationIdRef.current = openConversationId;
   }, [openConversationId]);
+  const lastTypingTrackAtRef = useRef<number>(0);
 
   const [rawTypingEntries, setRawTypingEntries] = useState<TypingPresenceEntry[]>([]);
   const [mutedUsersSet, setMutedUsersSet] = useState<Set<string>>(new Set());
@@ -238,6 +241,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   useEffect(() => {
     setProfilesMap((prev) => ({ ...prev, [profile.id]: profile }));
   }, [profile]);
+
+  useEffect(() => {
+    if (!profileCardUser && !seenByModalMsg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setProfileCardUser(null);
+        setSeenByModalMsg(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [profileCardUser, seenByModalMsg]);
 
   const getSenderProfile = useCallback(
     (senderId: string): UserProfile | undefined => profilesMap[senderId],
@@ -267,6 +282,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const unreadCountsByConv = useMemo(
     () => computeUnreadCounts(allMessages, userId, lastSeenByConv, openConversationId),
     [allMessages, userId, lastSeenByConv, openConversationId]
+  );
+
+  const unreadMentionByConv = useMemo(
+    () =>
+      computeUnreadMentionByConv(
+        allMessages,
+        userId,
+        userDisplayName,
+        lastSeenByConv,
+        openConversationId
+      ),
+    [allMessages, userId, userDisplayName, lastSeenByConv, openConversationId]
   );
 
   const markConversationSeen = useCallback(
@@ -369,6 +396,19 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
     const items: ConversationItem[] = [];
 
+    const convMembersList: Array<{ id: string; memberIds: string[] }> = [
+      { id: GLOBAL_CONVERSATION_ID, memberIds: visibleMembers.map((m) => m.id) },
+      ...rawConversations.map((c) => ({ id: c.id, memberIds: membersByConv.get(c.id) || [] })),
+    ];
+    const typingByConv = getTypingUsersByConversation(rawTypingEntries, convMembersList, userId);
+    const formatTypingLabel = (convId: string): string | null => {
+      const typers = typingByConv[convId];
+      if (!typers || typers.length === 0) return null;
+      return typers.length === 1
+        ? `${typers[0].name.split(" ")[0]} is typing…`
+        : `${typers.length} people typing…`;
+    };
+
     const globalLast = latestByConv.get(GLOBAL_CONVERSATION_ID);
     items.push({
       id: GLOBAL_CONVERSATION_ID,
@@ -379,6 +419,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       lastMessagePreview: previewOf(globalLast),
       lastMessageAt: globalLast?.created_at ?? null,
       unreadCount: unreadCountsByConv[GLOBAL_CONVERSATION_ID] || 0,
+      hasUnreadMention: !!unreadMentionByConv[GLOBAL_CONVERSATION_ID],
+      typingLabel: formatTypingLabel(GLOBAL_CONVERSATION_ID),
     });
 
     for (const conv of rawConversations) {
@@ -401,6 +443,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           lastMessagePreview: previewOf(last),
           lastMessageAt: last?.created_at ?? conv.updated_at,
           unreadCount: unreadCountsByConv[conv.id] || 0,
+          hasUnreadMention: !!unreadMentionByConv[conv.id],
+          typingLabel: formatTypingLabel(conv.id),
         });
       } else {
         items.push({
@@ -415,6 +459,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           lastMessagePreview: previewOf(last),
           lastMessageAt: last?.created_at ?? conv.updated_at,
           unreadCount: unreadCountsByConv[conv.id] || 0,
+          hasUnreadMention: !!unreadMentionByConv[conv.id],
+          typingLabel: formatTypingLabel(conv.id),
         });
       }
     }
@@ -430,6 +476,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     visibleOnlineUserIds,
     getProfileName,
     unreadCountsByConv,
+    unreadMentionByConv,
+    rawTypingEntries,
   ]);
 
   const activeConversation = useMemo<ConversationItem>(
@@ -438,6 +486,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       conversationItems[0],
     [conversationItems, activeConversationId]
   );
+
+  // If the user leaves or is removed from the active group/DM, fall back cleanly to Global Chat
+  useEffect(() => {
+    if (
+      activeConversationId !== GLOBAL_CONVERSATION_ID &&
+      rawConversations.length > 0 &&
+      !conversationItems.some((c) => c.id === activeConversationId)
+    ) {
+      setActiveConversationId(GLOBAL_CONVERSATION_ID);
+    }
+  }, [activeConversationId, rawConversations.length, conversationItems]);
 
   const activeChatMembers = useMemo(
     () => getConversationMembers(activeConversation, visibleMembers, profilesMap, profile),
@@ -487,9 +546,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const pendingScrollRestoreRef = useRef<number | null>(null);
   const justPrependedRef = useRef(false);
 
-  // ── Load older messages on scroll-to-top (Instagram style) ─────────────────
+  // ── Load older messages on scroll-to-top (per-conversation cursor) ─────────
   const loadOlderMessages = useCallback(async () => {
-    if (!isSupabaseConfigured || loadingOlder || !hasOlderMessages || !oldestCursorRef.current) return;
+    const oldestForConv = messages[0]?.created_at || oldestCursorRef.current;
+    if (!isSupabaseConfigured || loadingOlder || !hasOlderMessages || !oldestForConv) return;
     setLoadingOlder(true);
     const container = messagesContainerRef.current;
     try {
@@ -497,7 +557,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         .from("messages")
         .select("*")
         .order("created_at", { ascending: false })
-        .lt("created_at", oldestCursorRef.current)
+        .lt("created_at", oldestForConv)
         .limit(40);
       query = activeConversationDbId
         ? query.eq("conversation_id", activeConversationDbId)
@@ -521,7 +581,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       }
     } catch { /* ignore */ }
     finally { setLoadingOlder(false); }
-  }, [loadingOlder, hasOlderMessages, activeConversationDbId]);
+  }, [loadingOlder, hasOlderMessages, activeConversationDbId, messages]);
   const [reactions, setReactions] = useState<Reaction[]>([]);
   const [gameSessions, setGameSessions] = useState<GameSession[]>([]);
   const [gameScores, setGameScores] = useState<GameScore[]>([]);
@@ -997,14 +1057,19 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         ? (explicitConvId ?? openConversationIdRef.current)
         : null;
       const effectiveTyping = Boolean(isTyping && targetConv);
+      const now = Date.now();
+      const shouldRefreshHeartbeat =
+        effectiveTyping && now - lastTypingTrackAtRef.current >= 3000;
       if (
         isTypingRef.current === effectiveTyping &&
-        typingConvRef.current === targetConv
+        typingConvRef.current === targetConv &&
+        !shouldRefreshHeartbeat
       ) {
         return;
       }
       isTypingRef.current = effectiveTyping;
       typingConvRef.current = targetConv;
+      lastTypingTrackAtRef.current = now;
       if (!presenceSubscribedRef.current || !presenceChannelRef.current) return;
       presenceChannelRef.current.track({
         user_id: userId,
@@ -1162,8 +1227,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, []);
 
   useEffect(() => {
-    // Strictly mark messages seen ONLY in the exact currently open & focused conversation
-    if (!tabFocused || !openConversationId || openConversationId !== activeConversationId) return;
+    // Strictly mark messages seen ONLY when tab is focused, exact conversation is open, and user is at the bottom
+    if (!tabFocused || showScrollDown || !openConversationId || openConversationId !== activeConversationId) return;
     const convMessages = messages.filter(
       (m) => getConversationKey(m.conversation_id) === openConversationId
     );
@@ -1192,7 +1257,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     ) {
       markConversationSeen(openConversationId, latestPersisted);
     }
-  }, [messages, tabFocused, userId, openConversationId, activeConversationId, markConversationSeen]);
+  }, [messages, tabFocused, showScrollDown, userId, openConversationId, activeConversationId, markConversationSeen]);
 
   // Realtime subscription for strictly per-conversation read receipts
   useEffect(() => {
@@ -1239,6 +1304,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, async (payload) => {
         const raw = payload.new as Message;
         const newMsg = { ...raw, content: await decrypt(raw.content) } as Message;
+        const msgConvKey = getConversationKey(newMsg.conversation_id);
+        setRawTypingEntries((prev) =>
+          prev.filter((t) => !(t.id === newMsg.sender_id && t.conversationId === msgConvKey))
+        );
         setMessages((prev) => {
           if (prev.some((m) => m.id === newMsg.id)) return prev;
           const hasOptimistic = prev.some((m) => m.id.startsWith("optimistic-") && m.sender_id === newMsg.sender_id && m.content === newMsg.content);
@@ -2173,12 +2242,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
   const handleClear = async (count?: number) => {
     if (count && count > 0) {
-      // Query DB directly for oldest N messages — don't rely on in-memory state
-      const { data: oldest, error: fetchErr } = await supabase
+      // Strictly scope /clear N to the active conversation only
+      let query = supabase
         .from("messages")
         .select("id, image_url")
         .order("created_at", { ascending: true })
         .limit(count);
+      query = activeConversationDbId
+        ? query.eq("conversation_id", activeConversationDbId)
+        : query.is("conversation_id", null);
+      const { data: oldest, error: fetchErr } = await query;
       if (fetchErr || !oldest || oldest.length === 0) {
         toast({ title: "No messages to clear" });
         return;
@@ -2195,11 +2268,18 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         toast({ title: `Cleared ${oldest.length} oldest messages` });
       }
     } else {
-      // Full wipe — delete all messages from everyone
+      // Strictly scope /clear to the active conversation only (never wipe other chats!)
       const withFiles = messages.filter(m => m.image_url);
       await Promise.all(withFiles.map(m => deleteStorageFile(m.image_url!)));
-      const { error } = await supabase.from("messages").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-      if (!error) { setMessages([]); toast({ title: "Chat cleared" }); }
+      let delQuery = supabase.from("messages").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+      delQuery = activeConversationDbId
+        ? delQuery.eq("conversation_id", activeConversationDbId)
+        : delQuery.is("conversation_id", null);
+      const { error } = await delQuery;
+      if (!error) {
+        setMessages((prev) => prev.filter((m) => (m.conversation_id ?? null) !== activeConversationDbId));
+        toast({ title: "Chat cleared" });
+      }
     }
   };
   const handleClearRecent = async (count: number) => {
@@ -3014,6 +3094,55 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     // ── Multi-file group send ──────────────────────────────────────────────────
     if (imageFiles.length > 0) {
       setSending(true);
+      const toLocalPreviewUrl = (file: File) =>
+        new Promise<string>((resolve) => {
+          if (file.type.startsWith("image/") && file.size <= 4 * 1024 * 1024) {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : createTrackedObjectUrl(file));
+            reader.onerror = () => resolve(createTrackedObjectUrl(file));
+            reader.readAsDataURL(file);
+          } else {
+            resolve(createTrackedObjectUrl(file));
+          }
+        });
+
+      if (!isSupabaseConfigured) {
+        try {
+          const groupId = imageFiles.length > 1 ? crypto.randomUUID() : null;
+          for (let i = 0; i < imageFiles.length; i++) {
+            const file = imageFiles[i];
+            const ft = spoilerStates[i] ? "spoiler" : detectFileType(file);
+            const url = await toLocalPreviewUrl(file);
+            const saved = demoInsertMessage({
+              id: crypto.randomUUID(),
+              sender_id: userId,
+              content: groupId ? `__GROUP__:${groupId}` : (text.trim() || null),
+              image_url: url,
+              reply_to_id: i === 0 ? (replyTo?.id ?? null) : null,
+              file_type: ft,
+              created_at: new Date().toISOString(),
+              seen_at: null,
+              edited_at: null,
+              group_id: null,
+              is_spoiler: !!spoilerStates[i],
+              is_view_once: nextViewOnce && (ft === "image" || ft === "video" || ft === "spoiler"),
+              viewed_at: null,
+              conversation_id: activeConversationDbId,
+            });
+            setMessages((prev) => (prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]));
+          }
+          setReplyTo(null);
+          setText("");
+        } catch {
+          toast({ title: "Failed to send attachment", variant: "destructive" });
+        } finally {
+          setImageFiles([]); setImagePreviews([]); setSpoilerStates([]);
+          setNextViewOnce(false);
+          setSending(false); broadcastTyping(false); textareaRef.current?.focus();
+        }
+        return;
+      }
+
       if (imageFiles.length === 1) {
         const file = imageFiles[0];
         const ft = spoilerStates[0] ? "spoiler" : detectFileType(file);
@@ -3092,20 +3221,40 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     if (!trimmed && !imageFile) return;
     setSending(true);
     try {
-      if (!isSupabaseConfigured && !imageFile) {
+      if (!isSupabaseConfigured) {
+        let localUrl: string | null = null;
+        let localFt: string | null = null;
+        let localMeta: string | null = null;
+        if (imageFile) {
+          const ft = detectFileType(imageFile);
+          localFt = isSpoiler && ft === "image" ? "spoiler" : ft;
+          if (["pdf", "doc", "xls", "ppt", "zip", "html", "txt", "code", "file"].includes(ft)) {
+            localMeta = `${imageFile.name}|${imageFile.size}`;
+          }
+          localUrl = await new Promise<string>((resolve) => {
+            if (imageFile.type.startsWith("image/") && imageFile.size <= 4 * 1024 * 1024) {
+              const reader = new FileReader();
+              reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : createTrackedObjectUrl(imageFile));
+              reader.onerror = () => resolve(createTrackedObjectUrl(imageFile));
+              reader.readAsDataURL(imageFile);
+            } else {
+              resolve(createTrackedObjectUrl(imageFile));
+            }
+          });
+        }
         const saved = demoInsertMessage({
           id: crypto.randomUUID(),
           sender_id: userId,
-          content: trimmed,
-          image_url: null,
+          content: localMeta ?? (trimmed || null),
+          image_url: localUrl,
           reply_to_id: replyTo?.id || null,
-          file_type: null,
+          file_type: localFt,
           created_at: new Date().toISOString(),
           seen_at: null,
           edited_at: null,
           group_id: null,
-          is_spoiler: false,
-          is_view_once: false,
+          is_spoiler: isSpoiler,
+          is_view_once: nextViewOnce && localUrl != null && (localFt === "image" || localFt === "video" || localFt === "spoiler"),
           viewed_at: null,
           conversation_id: activeConversationDbId,
         });

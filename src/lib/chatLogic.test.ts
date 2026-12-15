@@ -21,6 +21,8 @@ import {
   getMentionCandidates,
   applyMentionSelection,
   parseMessageMentions,
+  computeUnreadMentionByConv,
+  getTypingUsersByConversation,
 } from "./chatLogic";
 import type { UserProfile, ConversationItem } from "../components/chat/types";
 
@@ -370,4 +372,45 @@ test("@mention helpers extract queries, include @all in Global/Group only, apply
     ["all", "maya_lin"]
   );
 });
+
+test("computeUnreadMentionByConv flags closed chats mentioning @all or @username and clears once open or seen", () => {
+  const msgs = [
+    { id: "1", sender_id: "u2", content: "Hey @all check this out", created_at: "2026-12-15T10:05:00.000Z", conversation_id: "grp-1" },
+    { id: "2", sender_id: "u2", content: "Ping @alex_founder please", created_at: "2026-12-15T10:06:00.000Z", conversation_id: "dm-1" },
+    { id: "3", sender_id: "u2", content: "Ping @dev_kiran only", created_at: "2026-12-15T10:07:00.000Z", conversation_id: null },
+    { id: "4", sender_id: "u1", content: "Self mention @all", created_at: "2026-12-15T10:08:00.000Z", conversation_id: "grp-2" },
+  ];
+
+  const lastSeen = { [GLOBAL_CONVERSATION_ID]: Date.parse("2026-12-15T10:00:00.000Z") };
+  const mentions = computeUnreadMentionByConv(msgs, "u1", "alex_founder", lastSeen, GLOBAL_CONVERSATION_ID);
+  assert.equal(mentions["grp-1"], true);
+  assert.equal(mentions["dm-1"], true);
+  assert.equal(mentions[GLOBAL_CONVERSATION_ID], undefined);
+  assert.equal(mentions["grp-2"], undefined);
+
+  // Opening grp-1 clears its unread mention flag
+  const afterOpen = computeUnreadMentionByConv(msgs, "u1", "alex_founder", lastSeen, "grp-1");
+  assert.equal(afterOpen["grp-1"], undefined);
+  assert.equal(afterOpen["dm-1"], true);
+});
+
+test("getTypingUsersByConversation maps typing strictly per conversation and excludes non-members", () => {
+  const entries = [
+    { id: "u2", name: "Maya Lin", conversationId: "dm-1" },
+    { id: "u3", name: "Kiran Patel", conversationId: "dm-1" }, // NOT a member of dm-1
+    { id: "u3", name: "Kiran Patel", conversationId: "grp-1" },
+    { id: "u1", name: "Alex Rivera", conversationId: "grp-1" }, // self
+  ];
+  const convs = [
+    { id: GLOBAL_CONVERSATION_ID, memberIds: ["u1", "u2", "u3"] },
+    { id: "dm-1", memberIds: ["u1", "u2"] },
+    { id: "grp-1", memberIds: ["u1", "u2", "u3"] },
+  ];
+
+  const byConv = getTypingUsersByConversation(entries, convs, "u1");
+  assert.equal(byConv[GLOBAL_CONVERSATION_ID], undefined);
+  assert.deepEqual(byConv["dm-1"], [{ id: "u2", name: "Maya Lin" }]);
+  assert.deepEqual(byConv["grp-1"], [{ id: "u3", name: "Kiran Patel" }]);
+});
+
 

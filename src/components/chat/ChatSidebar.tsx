@@ -402,10 +402,15 @@ export const ChatSidebar = ({
                     <div className="flex items-center justify-between gap-2 mt-0.5">
                       <p
                         className={`text-xs truncate ${
-                          showUnreadBadge ? "text-white/80 font-medium" : "text-white/50"
+                          conv.typingLabel
+                            ? "text-white font-medium italic"
+                            : showUnreadBadge
+                            ? "text-white/80 font-medium"
+                            : "text-white/50"
                         }`}
                       >
-                        {conv.lastMessagePreview ||
+                        {conv.typingLabel ||
+                          conv.lastMessagePreview ||
                           (isGlobal
                             ? `${totalOnlineCount} online · Global workspace`
                             : conv.type === "dm" && conv.partner
@@ -413,13 +418,24 @@ export const ChatSidebar = ({
                             : `${conv.memberIds.length} members`)}
                       </p>
                       {showUnreadBadge && (
-                        <span
-                          data-testid={`unread-badge-${conv.id}`}
-                          aria-label={`${conv.unreadCount} unread messages`}
-                          className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums shadow-sm"
-                        >
-                          {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
-                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {conv.hasUnreadMention && (
+                            <span
+                              data-testid={`unread-mention-badge-${conv.id}`}
+                              aria-label="You were mentioned"
+                              className="w-[20px] h-[20px] rounded-full bg-white text-black text-[11px] font-bold flex items-center justify-center shrink-0"
+                            >
+                              @
+                            </span>
+                          )}
+                          <span
+                            data-testid={`unread-badge-${conv.id}`}
+                            aria-label={`${conv.unreadCount} unread messages`}
+                            className="min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums shadow-sm"
+                          >
+                            {conv.unreadCount > 99 ? "99+" : conv.unreadCount}
+                          </span>
+                        </div>
                       )}
                     </div>
                   </div>

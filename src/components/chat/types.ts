@@ -55,6 +55,8 @@ export interface ConversationItem {
   lastMessagePreview?: string | null;
   lastMessageAt?: string | null;
   unreadCount: number;
+  hasUnreadMention?: boolean;
+  typingLabel?: string | null;
 }
 
 export interface MessageRow {

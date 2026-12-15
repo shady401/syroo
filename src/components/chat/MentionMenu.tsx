@@ -48,10 +48,10 @@ export const MentionMenu: React.FC<MentionMenuProps> = ({
               aria-selected={isSelected}
               data-testid={`mention-option-${item.handle}`}
               onMouseDown={(e) => {
-                // Keep focus on the textarea when clicking an option
+                // Keep focus on the textarea when clicking an option on desktop
                 e.preventDefault();
-                onSelect(item);
               }}
+              onClick={() => onSelect(item)}
               onMouseEnter={() => onHoverIndex(idx)}
               className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-3 transition-colors ${
                 isSelected ? "bg-white/15 text-white" : "text-neutral-200 hover:bg-white/10"
