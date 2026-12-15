@@ -21,7 +21,9 @@ import { LinkPreviewCard } from "./LinkPreview";
 import { URL_REGEX, URL_TEST, SLASH_COMMANDS, ADMIN_SLASH_COMMANDS, AI_COMMANDS } from "./constants";
 import type { MessageRow } from "./types";
 
-// ─── @ai Mention Highlighting ─────────────────────────────────────────────────
+import { parseMessageMentions } from "@/lib/chatLogic";
+
+// ─── @username & @all Mention Highlighting ────────────────────────────────────
 export const MENTION_REGEX = /(@ai(?:-image)?\b)/gi;
 export const MENTION_TEST = /^@ai(?:-image)?$/i;
 export const MENTION_CLASS = "font-bold underline decoration-current underline-offset-2";
@@ -30,18 +32,59 @@ export const renderMarkdown = (text: string, _keyPrefix: string | number = "md")
   return text;
 };
 
-export const renderWithMention = (text: string, key?: string | number): React.ReactNode => {
-  if (!MENTION_TEST.test(text) && !text.match(MENTION_REGEX)) return <span key={key}>{renderMarkdown(text, key ?? "m")}</span>;
-  const segments = text.split(MENTION_REGEX);
+export const renderWithMention = (
+  text: string,
+  key?: string | number,
+  options?: {
+    isMine?: boolean;
+    currentUsername?: string;
+    onMentionClick?: (handle: string) => void;
+  }
+): React.ReactNode => {
+  if (!text.includes("@")) return <span key={key}>{renderMarkdown(text, key ?? "m")}</span>;
+  const segments = parseMessageMentions(text);
+  const currentHandle = options?.currentUsername?.toLowerCase();
+  const isMine = Boolean(options?.isMine);
+
   return (
     <span key={key}>
-      {segments.map((seg, i) =>
-        MENTION_TEST.test(seg) ? (
-          <span key={i} className={MENTION_CLASS}>{seg}</span>
-        ) : (
-          <span key={i}>{renderMarkdown(seg, i)}</span>
-        )
-      )}
+      {segments.map((seg, i) => {
+        if (seg.type !== "mention") {
+          return <span key={i}>{renderMarkdown(seg.value, i)}</span>;
+        }
+        const handle = seg.handle || "";
+        const isAllOrSelf = handle === "all" || (Boolean(currentHandle) && handle === currentHandle);
+        const clickable = handle !== "all" && handle !== "ai" && handle !== "ai-image" && Boolean(options?.onMentionClick);
+        const pillClass = isMine
+          ? isAllOrSelf
+            ? "inline-block px-1 py-0.5 -my-0.5 rounded-md bg-black text-white font-semibold"
+            : "inline-block px-1 py-0.5 -my-0.5 rounded-md bg-black/10 text-black font-semibold"
+          : isAllOrSelf
+            ? "inline-block px-1.5 py-0.5 -my-0.5 rounded-md bg-white text-black font-semibold"
+            : "inline-block px-1 py-0.5 -my-0.5 rounded-md bg-white/15 text-white font-semibold";
+
+        if (clickable) {
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                options?.onMentionClick?.(handle);
+              }}
+              className={`${pillClass} hover:opacity-85 transition-opacity cursor-pointer`}
+            >
+              {seg.value}
+            </button>
+          );
+        }
+
+        return (
+          <span key={i} className={pillClass}>
+            {seg.value}
+          </span>
+        );
+      })}
     </span>
   );
 };
@@ -111,7 +154,20 @@ export const InlineInvisibleText = ({ text, msgId, revealedParts, onRevealPart }
 };
 
 // ─── LinkifyText ──────────────────────────────────────────────────────────────
-export const LinkifyText = ({ text, isMine = false, createdAt }: { text: string; isMine?: boolean; createdAt?: string }) => {
+export const LinkifyText = ({
+  text,
+  isMine = false,
+  createdAt,
+  currentUsername,
+  onMentionClick,
+}: {
+  text: string;
+  isMine?: boolean;
+  createdAt?: string;
+  currentUsername?: string;
+  onMentionClick?: (handle: string) => void;
+}) => {
+  const mentionOpts = { isMine, currentUsername, onMentionClick };
   const parts = text.split(URL_REGEX);
   const isRichEmbed = (p: string) => URL_TEST.test(p) && (extractYouTubeId(p) || isInstagramUrl(p) || isSpotifyUrl(p) || isAppleMusicUrl(p) || isPinterestUrl(p));
   const embedUrls = parts.filter(isRichEmbed);
@@ -130,7 +186,7 @@ export const LinkifyText = ({ text, isMine = false, createdAt }: { text: string;
           if (isSpotifyUrl(part)) return <SpotifyCard key={i} url={part} />;
           if (isAppleMusicUrl(part)) return <AppleMusicCard key={i} url={part} />;
           if (isPinterestUrl(part)) return <PinterestEmbed key={i} url={part} isMine={isMine} createdAt={createdAt} />;
-          return renderWithMention(part, i);
+          return renderWithMention(part, i, mentionOpts);
         })}
       </span>
     );
@@ -157,7 +213,7 @@ export const LinkifyText = ({ text, isMine = false, createdAt }: { text: string;
           if (isPinterestUrl(part)) return <PinterestEmbed key={i} url={part} isMine={isMine} createdAt={createdAt} />;
           return <LinkPreviewCard key={i} url={part} />;
         }
-        return renderWithMention(part, i);
+        return renderWithMention(part, i, mentionOpts);
       })}
     </span>
   );

@@ -188,3 +188,303 @@ export function getConversationMembers(
   return resolved;
 }
 
+export interface TypingPresenceEntry {
+  id: string;
+  name: string;
+  conversationId: string | null;
+}
+
+/**
+ * Strictly isolates typing indicators to the currently open conversation and its members.
+ * Prevents someone typing in Global Chat from appearing in Private DMs or Groups (and vice versa).
+ */
+export function filterTypingUsersForConversation(
+  entries: TypingPresenceEntry[],
+  params: {
+    activeConversationId: string;
+    openConversationId: string | null;
+    currentUserId: string;
+    allowedMemberIds: Set<string>;
+  }
+): Array<{ id: string; name: string }> {
+  if (!params.openConversationId || params.openConversationId !== params.activeConversationId) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: Array<{ id: string; name: string }> = [];
+  for (const entry of entries) {
+    if (!entry?.id || entry.id === params.currentUserId) continue;
+    if (!entry.conversationId || entry.conversationId !== params.activeConversationId) continue;
+    if (!params.allowedMemberIds.has(entry.id)) continue;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    result.push({ id: entry.id, name: entry.name });
+  }
+  return result;
+}
+
+export interface ConversationReadReceipt {
+  conversation_key: string;
+  user_id: string;
+  last_seen_message_id: string | null;
+  last_seen_created_at: string;
+  seen_at: string;
+}
+
+export interface SeenMessageLike {
+  id: string;
+  sender_id: string;
+  created_at: string;
+  file_type?: string | null;
+  conversation_id?: string | null;
+}
+
+export interface SeenAvatarEntry {
+  userId: string;
+  profile?: UserProfile;
+  seenAt: string;
+}
+
+/**
+ * Computes which message in the active conversation displays each member's "seen" avatar.
+ * Strictly scoped to receipts matching activeConversationId AND users who are members of that chat.
+ */
+export function computeSeenAvatarsForConversation(params: {
+  conversationId: string;
+  messages: SeenMessageLike[];
+  readReceiptsForConv: Record<string, ConversationReadReceipt> | undefined;
+  currentUserId: string;
+  allowedMemberIds: Set<string>;
+  profilesMap: Record<string, UserProfile>;
+  hiddenToVisibleId?: Map<string, string>;
+}): Record<string, SeenAvatarEntry[]> {
+  const map: Record<string, SeenAvatarEntry[]> = {};
+  if (!params.readReceiptsForConv || params.messages.length === 0) return map;
+
+  const msgById = new Map<string, SeenMessageLike>();
+  for (const m of params.messages) {
+    msgById.set(m.id, m);
+  }
+
+  Object.values(params.readReceiptsForConv).forEach((receipt) => {
+    if (!receipt?.user_id) return;
+    if (receipt.conversation_key !== params.conversationId) return;
+    if (receipt.user_id === params.currentUserId) return;
+    if (!params.allowedMemberIds.has(receipt.user_id)) return;
+    if (!receipt.last_seen_message_id && !receipt.last_seen_created_at) return;
+
+    let targetMsg: SeenMessageLike | undefined = receipt.last_seen_message_id
+      ? msgById.get(receipt.last_seen_message_id)
+      : undefined;
+
+    if (!targetMsg && receipt.last_seen_created_at) {
+      const receiptTs = new Date(receipt.last_seen_created_at).getTime();
+      if (!Number.isNaN(receiptTs)) {
+        for (let i = params.messages.length - 1; i >= 0; i--) {
+          const m = params.messages[i];
+          if (m.id.startsWith("optimistic-") || m.file_type === "ai" || m.file_type === "ai-image") {
+            continue;
+          }
+          const msgTs = new Date(m.created_at).getTime();
+          if (!Number.isNaN(msgTs) && msgTs <= receiptTs) {
+            targetMsg = m;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!targetMsg) return;
+
+    const renderedId = params.hiddenToVisibleId?.get(targetMsg.id) || targetMsg.id;
+    const renderedMsg = msgById.get(renderedId) || targetMsg;
+
+    if (renderedMsg.sender_id === receipt.user_id) return;
+
+    if (!map[renderedMsg.id]) map[renderedMsg.id] = [];
+    map[renderedMsg.id].push({
+      userId: receipt.user_id,
+      profile: params.profilesMap[receipt.user_id],
+      seenAt: receipt.seen_at,
+    });
+  });
+
+  return map;
+}
+
+/**
+ * Returns all members of the active conversation who have seen a specific message.
+ * Never leaks read receipts from other conversations or non-members.
+ */
+export function getSeenUsersForConversationMessage(params: {
+  conversationId: string;
+  msg: SeenMessageLike;
+  readReceiptsForConv: Record<string, ConversationReadReceipt> | undefined;
+  allowedMemberIds: Set<string>;
+  profilesMap: Record<string, UserProfile>;
+}): SeenAvatarEntry[] {
+  if (!params.readReceiptsForConv) return [];
+  const msgTs = new Date(params.msg.created_at).getTime();
+  const list: SeenAvatarEntry[] = [];
+
+  Object.values(params.readReceiptsForConv).forEach((receipt) => {
+    if (!receipt?.user_id) return;
+    if (receipt.conversation_key !== params.conversationId) return;
+    if (receipt.user_id === params.msg.sender_id) return;
+    if (!params.allowedMemberIds.has(receipt.user_id)) return;
+    if (!receipt.last_seen_message_id && !receipt.last_seen_created_at) return;
+
+    const receiptTs = new Date(receipt.last_seen_created_at).getTime();
+    if (
+      receipt.last_seen_message_id === params.msg.id ||
+      (!Number.isNaN(receiptTs) && !Number.isNaN(msgTs) && receiptTs >= msgTs)
+    ) {
+      list.push({
+        userId: receipt.user_id,
+        profile: params.profilesMap[receipt.user_id],
+        seenAt: receipt.seen_at,
+      });
+    }
+  });
+
+  return list.sort((a, b) => new Date(b.seenAt).getTime() - new Date(a.seenAt).getTime());
+}
+
+export interface MentionMatch {
+  query: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Extracts an active WhatsApp-style `@query` immediately before the cursor.
+ * Ignores email addresses (e.g. `alex@syroo.app`) by requiring start-of-string or whitespace before `@`.
+ */
+export function extractMentionQuery(text: string, cursorPos: number): MentionMatch | null {
+  const safeCursor = Math.max(0, Math.min(cursorPos, text.length));
+  const before = text.slice(0, safeCursor);
+  const match = before.match(/(^|[\s(])@([a-zA-Z0-9_]*)$/);
+  if (!match) return null;
+  const prefixLen = match[1].length;
+  const start = before.length - match[0].length + prefixLen;
+  return {
+    query: match[2],
+    start,
+    end: safeCursor,
+  };
+}
+
+export interface MentionCandidate {
+  id: string;
+  type: "all" | "user";
+  handle: string;
+  label: string;
+  subtitle: string;
+  avatarUrl?: string | null;
+  isAdmin?: boolean;
+  isOnline?: boolean;
+}
+
+/**
+ * Builds filtered WhatsApp-style mention candidates for the active conversation.
+ * Includes `@all` in Global Chat and Group Chats, plus conversation members matching the query.
+ */
+export function getMentionCandidates(params: {
+  query: string;
+  conversationType: "global" | "dm" | "group";
+  members: UserProfile[];
+  currentUserId: string;
+  onlineUserIds?: Set<string>;
+}): MentionCandidate[] {
+  const q = params.query.trim().toLowerCase();
+  const candidates: MentionCandidate[] = [];
+
+  const otherMembers = params.members.filter((m) => m.id !== params.currentUserId);
+
+  // Include @all in Global and Group chats
+  if (
+    params.conversationType !== "dm" &&
+    (!q || "all".startsWith(q) || "everyone".startsWith(q))
+  ) {
+    candidates.push({
+      id: "__mention_all__",
+      type: "all",
+      handle: "all",
+      label: "All members",
+      subtitle: `Notify everyone (${params.members.length} ${params.members.length === 1 ? "member" : "members"})`,
+    });
+  }
+
+  for (const member of otherMembers) {
+    const uname = (member.username || "").toLowerCase();
+    const fname = (member.full_name || "").toLowerCase();
+    if (!q || uname.includes(q) || fname.includes(q)) {
+      candidates.push({
+        id: member.id,
+        type: "user",
+        handle: member.username,
+        label: member.full_name || member.username,
+        subtitle: `@${member.username}`,
+        avatarUrl: member.avatar_url,
+        isAdmin: member.is_admin,
+        isOnline: params.onlineUserIds?.has(member.id) ?? false,
+      });
+    }
+  }
+
+  return candidates;
+}
+
+export function applyMentionSelection(
+  text: string,
+  match: MentionMatch,
+  handle: string
+): { nextText: string; nextCursor: number } {
+  const inserted = `@${handle} `;
+  const before = text.slice(0, match.start);
+  const after = text.slice(match.end).replace(/^\s+/, "");
+  const nextText = `${before}${inserted}${after}`;
+  return {
+    nextText,
+    nextCursor: before.length + inserted.length,
+  };
+}
+
+export interface MentionSegment {
+  type: "text" | "mention";
+  value: string;
+  handle?: string;
+}
+
+/**
+ * Splits a plain text string into text and `@mention` segments while preserving email addresses untouched.
+ */
+export function parseMessageMentions(text: string): MentionSegment[] {
+  if (!text || !text.includes("@")) return [{ type: "text", value: text }];
+  const segments: MentionSegment[] = [];
+  const regex = /(^|[\s(])(@(?:all|ai-image|ai|[a-zA-Z0-9_]{2,24}))\b/gi;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const leading = match[1];
+    const token = match[2];
+    const tokenStart = match.index + leading.length;
+    if (tokenStart > lastIdx) {
+      segments.push({ type: "text", value: text.slice(lastIdx, tokenStart) });
+    }
+    segments.push({
+      type: "mention",
+      value: token,
+      handle: token.slice(1).toLowerCase(),
+    });
+    lastIdx = tokenStart + token.length;
+  }
+
+  if (lastIdx < text.length) {
+    segments.push({ type: "text", value: text.slice(lastIdx) });
+  }
+  return segments;
+}
+
+

@@ -14,6 +14,13 @@ import {
   getOpenConversationId,
   computeUnreadCounts,
   getConversationMembers,
+  filterTypingUsersForConversation,
+  computeSeenAvatarsForConversation,
+  getSeenUsersForConversationMessage,
+  extractMentionQuery,
+  getMentionCandidates,
+  applyMentionSelection,
+  parseMessageMentions,
 } from "./chatLogic";
 import type { UserProfile, ConversationItem } from "../components/chat/types";
 
@@ -202,5 +209,165 @@ test("getConversationMembers scopes members properly for Global, DM, and Group d
   };
   const grpMembers = getConversationMembers(grpConv, all, map, admin);
   assert.deepEqual(grpMembers.map((m) => m.id).sort(), ["u1", "u3"]);
+});
+
+test("filterTypingUsersForConversation isolates typing strictly to the active conversation and its members", () => {
+  const entries = [
+    { id: "u2", name: "Maya", conversationId: GLOBAL_CONVERSATION_ID },
+    { id: "u3", name: "Kiran", conversationId: "dm-1" },
+    { id: "u4", name: "Outsider", conversationId: "dm-1" },
+    { id: "u1", name: "Self", conversationId: "dm-1" },
+  ];
+
+  // In dm-1 with members {u1, u3}: ONLY Kiran shows, never Maya (typing in Global), Outsider, or Self
+  const dmTyping = filterTypingUsersForConversation(entries, {
+    activeConversationId: "dm-1",
+    openConversationId: "dm-1",
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u3"]),
+  });
+  assert.deepEqual(dmTyping, [{ id: "u3", name: "Kiran" }]);
+
+  // In Global Chat: ONLY Maya shows, never Kiran (typing in private DM)
+  const globalTyping = filterTypingUsersForConversation(entries, {
+    activeConversationId: GLOBAL_CONVERSATION_ID,
+    openConversationId: GLOBAL_CONVERSATION_ID,
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u2", "u3"]),
+  });
+  assert.deepEqual(globalTyping, [{ id: "u2", name: "Maya" }]);
+
+  // On mobile list view (openConversationId = null): nothing shows
+  const closedTyping = filterTypingUsersForConversation(entries, {
+    activeConversationId: "dm-1",
+    openConversationId: null,
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u3"]),
+  });
+  assert.deepEqual(closedTyping, []);
+});
+
+test("computeSeenAvatarsForConversation and getSeenUsersForConversationMessage prevent cross-chat seen leaks", () => {
+  const admin = makeUser({ id: "u1", username: "admin", is_admin: true });
+  const maya = makeUser({ id: "u2", username: "maya", full_name: "Maya Lin" });
+  const kiran = makeUser({ id: "u3", username: "kiran", full_name: "Kiran Patel" });
+  const profilesMap = { u1: admin, u2: maya, u3: kiran };
+
+  const dmMessages = [
+    { id: "m-dm-1", sender_id: "u1", created_at: "2026-12-14T10:00:00.000Z", conversation_id: "dm-1" },
+  ];
+
+  // Maya has ONLY seen Global Chat, NOT dm-1 -> dm-1 must show ZERO seen avatars
+  const dmSeenBeforeOpen = computeSeenAvatarsForConversation({
+    conversationId: "dm-1",
+    messages: dmMessages,
+    readReceiptsForConv: undefined,
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u2"]),
+    profilesMap,
+  });
+  assert.deepEqual(dmSeenBeforeOpen, {});
+
+  // Even if a global receipt or non-member receipt were passed in, it must be ignored
+  const dmSeenGuarded = computeSeenAvatarsForConversation({
+    conversationId: "dm-1",
+    messages: dmMessages,
+    readReceiptsForConv: {
+      u2: {
+        conversation_key: GLOBAL_CONVERSATION_ID,
+        user_id: "u2",
+        last_seen_message_id: "m-global-9",
+        last_seen_created_at: "2026-12-14T10:05:00.000Z",
+        seen_at: "2026-12-14T10:05:00.000Z",
+      },
+      u3: {
+        conversation_key: "dm-1",
+        user_id: "u3", // not a member of dm-1
+        last_seen_message_id: "m-dm-1",
+        last_seen_created_at: "2026-12-14T10:05:00.000Z",
+        seen_at: "2026-12-14T10:05:00.000Z",
+      },
+    },
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u2"]),
+    profilesMap,
+  });
+  assert.deepEqual(dmSeenGuarded, {});
+
+  // Once Maya actually opens dm-1 and sees m-dm-1 -> Maya's seen avatar appears on m-dm-1
+  const validDmReceipts = {
+    u2: {
+      conversation_key: "dm-1",
+      user_id: "u2",
+      last_seen_message_id: "m-dm-1",
+      last_seen_created_at: "2026-12-14T10:00:00.000Z",
+      seen_at: "2026-12-14T10:01:00.000Z",
+    },
+  };
+  const dmSeenAfterOpen = computeSeenAvatarsForConversation({
+    conversationId: "dm-1",
+    messages: dmMessages,
+    readReceiptsForConv: validDmReceipts,
+    currentUserId: "u1",
+    allowedMemberIds: new Set(["u1", "u2"]),
+    profilesMap,
+  });
+  assert.equal(dmSeenAfterOpen["m-dm-1"]?.length, 1);
+  assert.equal(dmSeenAfterOpen["m-dm-1"]?.[0].userId, "u2");
+
+  const viewers = getSeenUsersForConversationMessage({
+    conversationId: "dm-1",
+    msg: dmMessages[0],
+    readReceiptsForConv: validDmReceipts,
+    allowedMemberIds: new Set(["u1", "u2"]),
+    profilesMap,
+  });
+  assert.equal(viewers.length, 1);
+  assert.equal(viewers[0].userId, "u2");
+});
+
+test("@mention helpers extract queries, include @all in Global/Group only, apply selection, and parse message tokens", () => {
+  assert.deepEqual(extractMentionQuery("Hey @ma", 7), { query: "ma", start: 4, end: 7 });
+  assert.deepEqual(extractMentionQuery("@", 1), { query: "", start: 0, end: 1 });
+  assert.equal(extractMentionQuery("email alex@syroo.app", 20), null);
+
+  const admin = makeUser({ id: "u1", username: "alex_founder", full_name: "Alex Rivera", is_admin: true });
+  const maya = makeUser({ id: "u2", username: "maya_lin", full_name: "Maya Lin" });
+  const kiran = makeUser({ id: "u3", username: "dev_kiran", full_name: "Kiran Patel" });
+
+  const groupCandidates = getMentionCandidates({
+    query: "",
+    conversationType: "group",
+    members: [admin, maya, kiran],
+    currentUserId: "u1",
+    onlineUserIds: new Set(["u1", "u2"]),
+  });
+  assert.equal(groupCandidates[0].handle, "all");
+  assert.deepEqual(
+    groupCandidates.map((c) => c.handle),
+    ["all", "maya_lin", "dev_kiran"]
+  );
+
+  const dmCandidates = getMentionCandidates({
+    query: "",
+    conversationType: "dm",
+    members: [admin, maya],
+    currentUserId: "u1",
+  });
+  assert.deepEqual(
+    dmCandidates.map((c) => c.handle),
+    ["maya_lin"]
+  );
+
+  const match = extractMentionQuery("Hi @ma check this", 6)!;
+  const applied = applyMentionSelection("Hi @ma check this", match, "maya_lin");
+  assert.equal(applied.nextText, "Hi @maya_lin check this");
+  assert.equal(applied.nextCursor, 13);
+
+  const parsed = parseMessageMentions("Hey @all and @maya_lin email alex@syroo.app");
+  assert.deepEqual(
+    parsed.filter((s) => s.type === "mention").map((s) => s.handle),
+    ["all", "maya_lin"]
+  );
 });
 

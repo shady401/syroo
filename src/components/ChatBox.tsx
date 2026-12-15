@@ -13,7 +13,7 @@ import RunCat from "@/components/RunCat";
 import { encrypt, decrypt, decryptMessages } from "@/lib/crypto";
 import type { Database as DB } from "@/integrations/supabase/types";
 import {
-  Send, Paperclip, X, Reply, Check, Play, Volume2,
+  Send, Paperclip, Camera, X, Reply, Check, Play, Volume2,
   Mic, Square, Trash2, VolumeX,
   History, Video, Users,
   Eye, EyeOff, SmilePlus, Sparkles,
@@ -60,6 +60,8 @@ import { MediaGroup } from "./chat/MediaGroup";
 import { UnreadDivider } from "./chat/UnreadDivider";
 import { SpoilerImage } from "./chat/SpoilerImage";
 import { UserAvatar } from "./chat/UserAvatar";
+import { CameraCaptureModal, type CameraCaptureResult } from "./chat/CameraCaptureModal";
+import { MentionMenu } from "./chat/MentionMenu";
 import { downloadFile, copyImageToClipboard } from "@/lib/mediaActions";
 import { backupSingleMessageToDiscord } from "@/lib/discordBackup";
 import {
@@ -73,6 +75,16 @@ import {
   getOpenConversationId,
   computeUnreadCounts,
   getConversationMembers,
+  filterTypingUsersForConversation,
+  computeSeenAvatarsForConversation,
+  getSeenUsersForConversationMessage,
+  extractMentionQuery,
+  getMentionCandidates,
+  applyMentionSelection,
+  type TypingPresenceEntry,
+  type ConversationReadReceipt,
+  type MentionMatch,
+  type MentionCandidate,
 } from "@/lib/chatLogic";
 import {
   loadDemoStore,
@@ -82,6 +94,7 @@ import {
   demoAddGroupMember,
   demoRemoveGroupMember,
   demoInsertMessage,
+  demoMarkConversationSeen,
 } from "@/lib/demoStore";
 type Json = DB["public"]["Tables"]["game_sessions"]["Row"]["state"];
 
@@ -200,21 +213,21 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     () => getOpenConversationId(activeConversationId, isDesktop, mobileView),
     [activeConversationId, isDesktop, mobileView]
   );
+  const openConversationIdRef = useRef<string | null>(openConversationId);
+  useEffect(() => {
+    openConversationIdRef.current = openConversationId;
+  }, [openConversationId]);
 
-  const [typingUsers, setTypingUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [rawTypingEntries, setRawTypingEntries] = useState<TypingPresenceEntry[]>([]);
   const [mutedUsersSet, setMutedUsersSet] = useState<Set<string>>(new Set());
   const [bannedUsersSet, setBannedUsersSet] = useState<Set<string>>(new Set());
-  type ReadReceiptRow = {
-    user_id: string;
-    last_seen_message_id: string | null;
-    last_seen_created_at: string;
-    seen_at: string;
-  };
-  const [readReceipts, setReadReceipts] = useState<Record<string, ReadReceiptRow>>({});
+  const [readReceiptsByConv, setReadReceiptsByConv] = useState<
+    Record<string, Record<string, ConversationReadReceipt>>
+  >({});
   const [seenByModalMsg, setSeenByModalMsg] = useState<Message | null>(null);
   const [lastActiveMap, setLastActiveMap] = useState<Record<string, string>>({});
   const [profileCardUser, setProfileCardUser] = useState<UserProfile | null>(null);
-  const lastReportedSeenMsgIdRef = useRef<string | null>(null);
+  const lastReportedSeenByConvRef = useRef<Record<string, string>>({});
   const messagesChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const moderationChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
@@ -270,27 +283,48 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         return next;
       });
 
-      if (isSupabaseConfigured && latestMsg && !latestMsg.id.startsWith("optimistic-")) {
-        (supabase.from("conversation_read_receipts" as any) as any)
-          .upsert(
-            {
-              conversation_key: convId,
-              user_id: userId,
-              last_seen_message_id: latestMsg.id,
-              last_seen_created_at: latestMsg.created_at,
-              seen_at: new Date(markMs).toISOString(),
-            },
-            { onConflict: "conversation_key,user_id" }
-          )
-          .then(() => {}, () => {});
+      if (
+        latestMsg &&
+        !latestMsg.id.startsWith("optimistic-") &&
+        latestMsg.file_type !== "ai" &&
+        latestMsg.file_type !== "ai-image" &&
+        lastReportedSeenByConvRef.current[convId] !== latestMsg.id
+      ) {
+        lastReportedSeenByConvRef.current[convId] = latestMsg.id;
+        const receipt: ConversationReadReceipt = {
+          conversation_key: convId,
+          user_id: userId,
+          last_seen_message_id: latestMsg.id,
+          last_seen_created_at: latestMsg.created_at,
+          seen_at: new Date(markMs).toISOString(),
+        };
+        setReadReceiptsByConv((prev) => ({
+          ...prev,
+          [convId]: {
+            ...(prev[convId] || {}),
+            [userId]: receipt,
+          },
+        }));
+        if (isSupabaseConfigured) {
+          (supabase.from("conversation_read_receipts" as any) as any)
+            .upsert(receipt, { onConflict: "conversation_key,user_id" })
+            .then(() => {}, () => {});
+          messagesChannelRef.current?.send({
+            type: "broadcast",
+            event: "conv_read_receipt",
+            payload: receipt,
+          });
+        } else {
+          demoMarkConversationSeen(receipt);
+        }
       }
     },
     [userId]
   );
 
-  // Immediately clear unread count whenever a conversation is open or receives a message while open
+  // Clear local unread marker only when the conversation is open and tab is focused (remote seen receipt is emitted in the tabFocused effect below)
   useEffect(() => {
-    if (!openConversationId) return;
+    if (!openConversationId || !tabFocusedRef.current) return;
     let latest: Message | null = null;
     for (let i = allMessages.length - 1; i >= 0; i--) {
       const m = allMessages[i];
@@ -426,6 +460,22 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     [activeChatMembers, visibleOnlineUserIds]
   );
 
+  const activeMemberIdSet = useMemo(
+    () => new Set(activeChatMembers.map((m) => m.id)),
+    [activeChatMembers]
+  );
+
+  const activeTypingUsers = useMemo(
+    () =>
+      filterTypingUsersForConversation(rawTypingEntries, {
+        activeConversationId,
+        openConversationId,
+        currentUserId: userId,
+        allowedMemberIds: activeMemberIdSet,
+      }),
+    [rawTypingEntries, activeConversationId, openConversationId, userId, activeMemberIdSet]
+  );
+
   const [hasOlderMessages, setHasOlderMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const oldestCursorRef = useRef<string | null>(null);
@@ -500,6 +550,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
   const [voicePreviewUrl, setVoicePreviewUrl] = useState<string | null>(null);
   const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [showCameraModal, setShowCameraModal] = useState(false);
+  const [mentionMatch, setMentionMatch] = useState<MentionMatch | null>(null);
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [revealedMessages, setRevealedMessages] = useState<Set<string>>(new Set());
   const [revealedInlineParts, setRevealedInlineParts] = useState<Set<string>>(new Set());
@@ -568,6 +621,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const presenceChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const isTypingRef = useRef(false);
+  const typingConvRef = useRef<string | null>(null);
   const presenceSubscribedRef = useRef(false);
   const typingStalenessRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const missedSessionIdsRef = useRef<Set<string>>(new Set());
@@ -696,16 +750,19 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         setMutedUsersSet(new Set(store.mutedUsernames.map((u) => u.toLowerCase())));
         setIsMuted(store.mutedUsernames.map((u) => u.toLowerCase()).includes(userDisplayName.toLowerCase()));
         setBannedUsersSet(new Set(Object.keys(store.bannedUsers).map((u) => u.toLowerCase())));
-        const recMap: Record<string, ReadReceiptRow> = {};
+        const byConv: Record<string, Record<string, ConversationReadReceipt>> = {};
         for (const r of store.readReceipts) {
-          recMap[r.user_id] = {
+          if (!r?.conversation_key || !r?.user_id) continue;
+          if (!byConv[r.conversation_key]) byConv[r.conversation_key] = {};
+          byConv[r.conversation_key][r.user_id] = {
+            conversation_key: r.conversation_key,
             user_id: r.user_id,
             last_seen_message_id: r.last_seen_message_id,
             last_seen_created_at: r.last_seen_created_at,
             seen_at: r.seen_at,
           };
         }
-        setReadReceipts(recMap);
+        setReadReceiptsByConv(byConv);
       };
       syncDemo();
       return subscribeDemoStore(syncDemo);
@@ -802,6 +859,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           full_name: userFullName,
           online_at: new Date().toISOString(),
           typing: false,
+          typing_conversation_id: null,
         });
       }
     };
@@ -817,7 +875,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     };
   }, [userId, userDisplayName, userFullName]);
 
-  // Multi-user realtime presence & typing indicator (1st admin is fully visible to everyone)
+  // Multi-user realtime presence & strictly conversation-scoped typing indicator
   useEffect(() => {
     if (!isSupabaseConfigured) return;
 
@@ -829,7 +887,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     const syncState = () => {
       const state = presenceChannel.presenceState();
       const online = new Set<string>([userId]);
-      const typing: Array<{ id: string; name: string }> = [];
+      const typingEntries: TypingPresenceEntry[] = [];
 
       Object.entries(state).forEach(([key, entries]) => {
         const list = entries as Array<{
@@ -837,15 +895,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           username?: string;
           full_name?: string;
           typing?: boolean;
+          typing_conversation_id?: string | null;
         }>;
         if (!list || list.length === 0) return;
         const latest = list[list.length - 1];
         const uid = latest.user_id || key;
         online.add(uid);
-        if (uid !== userId && latest.typing) {
-          typing.push({
+        if (uid !== userId && latest.typing && latest.typing_conversation_id) {
+          typingEntries.push({
             id: uid,
             name: latest.full_name || latest.username || "Someone",
+            conversationId: latest.typing_conversation_id,
           });
         }
       });
@@ -872,10 +932,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         }
         return online;
       });
-      setTypingUsers(typing);
-      if (typing.length > 0) {
+      setRawTypingEntries(typingEntries);
+      if (typingEntries.length > 0) {
         if (typingStalenessRef.current) clearTimeout(typingStalenessRef.current);
-        typingStalenessRef.current = setTimeout(() => setTypingUsers([]), 5000);
+        typingStalenessRef.current = setTimeout(() => setRawTypingEntries([]), 5000);
       } else if (typingStalenessRef.current) {
         clearTimeout(typingStalenessRef.current);
         typingStalenessRef.current = null;
@@ -895,6 +955,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             full_name: userFullName,
             online_at: new Date().toISOString(),
             typing: false,
+            typing_conversation_id: null,
           });
         }
       });
@@ -902,6 +963,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     const handleVisibility = () => {
       if (document.hidden) {
         isTypingRef.current = false;
+        typingConvRef.current = null;
         if (presenceSubscribedRef.current && presenceChannelRef.current) {
           presenceChannelRef.current.track({
             user_id: userId,
@@ -909,6 +971,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             full_name: userFullName,
             online_at: new Date().toISOString(),
             typing: false,
+            typing_conversation_id: null,
           });
         }
         if (typingTimeoutRef.current) {
@@ -928,21 +991,41 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, [userId, userDisplayName, userFullName]);
 
   const broadcastTyping = useCallback(
-    (isTyping: boolean) => {
+    (isTyping: boolean, explicitConvId?: string | null) => {
       if (!isSupabaseConfigured) return;
-      if (isTypingRef.current === isTyping) return;
-      isTypingRef.current = isTyping;
+      const targetConv = isTyping
+        ? (explicitConvId ?? openConversationIdRef.current)
+        : null;
+      const effectiveTyping = Boolean(isTyping && targetConv);
+      if (
+        isTypingRef.current === effectiveTyping &&
+        typingConvRef.current === targetConv
+      ) {
+        return;
+      }
+      isTypingRef.current = effectiveTyping;
+      typingConvRef.current = targetConv;
       if (!presenceSubscribedRef.current || !presenceChannelRef.current) return;
       presenceChannelRef.current.track({
         user_id: userId,
         username: userDisplayName,
         full_name: userFullName,
         online_at: new Date().toISOString(),
-        typing: isTyping,
+        typing: effectiveTyping,
+        typing_conversation_id: targetConv,
       });
     },
     [userId, userDisplayName, userFullName]
   );
+
+  // Stop broadcasting typing whenever the open conversation changes or closes on mobile
+  useEffect(() => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    broadcastTyping(false);
+  }, [openConversationId, broadcastTyping]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -968,10 +1051,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         setMessages(decrypted);
         if (decrypted.length > 0) oldestCursorRef.current = decrypted[0].created_at;
         setHasOlderMessages(msgs.length === 160);
-        const firstUnread = decrypted.find((m) => m.sender_id !== userId && !m.seen_at);
+        const globalMsgs = decrypted.filter((m) => (m.conversation_id ?? null) === null);
+        const firstUnread = globalMsgs.find((m) => m.sender_id !== userId && !m.seen_at);
         if (firstUnread) {
           setFirstUnreadId(firstUnread.id);
-          setInitialUnreadCount(decrypted.filter((m) => m.sender_id !== userId && !m.seen_at).length);
+          setInitialUnreadCount(globalMsgs.filter((m) => m.sender_id !== userId && !m.seen_at).length);
         }
       }
       if (rxns) setReactions(rxns as unknown as Reaction[]);
@@ -993,48 +1077,43 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         setBannedUsersSet(activeBans);
       }
 
-      // Fetch per-user read receipts (INCLUDING 1st admin) & per-conversation seen markers
+      // Fetch strictly per-conversation read receipts for ALL members (never leak Global receipts into DMs/Groups)
       try {
-        const [{ data: receipts }, { data: convReceipts }] = await Promise.all([
-          (supabase.from("chat_read_receipts" as any) as any).select("*"),
-          (supabase.from("conversation_read_receipts" as any) as any)
-            .select("conversation_key, last_seen_created_at, seen_at")
-            .eq("user_id", userId),
-        ]);
-        if (receipts && Array.isArray(receipts)) {
-          const map: Record<string, ReadReceiptRow> = {};
-          for (const r of receipts as ReadReceiptRow[]) {
-            if (r?.user_id) {
-              map[r.user_id] = r;
-            }
-          }
-          setReadReceipts(map);
-        }
+        const { data: convReceipts } = await (supabase.from("conversation_read_receipts" as any) as any)
+          .select("conversation_key, user_id, last_seen_message_id, last_seen_created_at, seen_at");
         if (convReceipts && Array.isArray(convReceipts)) {
-          setLastSeenByConv((prev) => {
-            const next = { ...prev };
-            for (const row of convReceipts as Array<{
-              conversation_key?: string;
-              last_seen_created_at?: string;
-              seen_at?: string;
-            }>) {
-              if (!row?.conversation_key) continue;
+          const byConv: Record<string, Record<string, ConversationReadReceipt>> = {};
+          const mySeenUpdates: Record<string, number> = {};
+          for (const row of convReceipts as ConversationReadReceipt[]) {
+            if (!row?.conversation_key || !row?.user_id) continue;
+            if (!byConv[row.conversation_key]) byConv[row.conversation_key] = {};
+            byConv[row.conversation_key][row.user_id] = row;
+            if (row.user_id === userId) {
               const ts = Math.max(
                 row.last_seen_created_at ? new Date(row.last_seen_created_at).getTime() : 0,
                 row.seen_at ? new Date(row.seen_at).getTime() : 0
               );
-              if (ts > (next[row.conversation_key] ?? 0)) {
-                next[row.conversation_key] = ts;
+              if (ts > (mySeenUpdates[row.conversation_key] ?? 0)) {
+                mySeenUpdates[row.conversation_key] = ts;
               }
             }
-            try {
-              localStorage.setItem(`syroo_last_seen_v1_${userId}`, JSON.stringify(next));
-            } catch { /* ignore */ }
-            return next;
-          });
+          }
+          setReadReceiptsByConv(byConv);
+          if (Object.keys(mySeenUpdates).length > 0) {
+            setLastSeenByConv((prev) => {
+              const next = { ...prev };
+              for (const [convKey, ts] of Object.entries(mySeenUpdates)) {
+                if (ts > (next[convKey] ?? 0)) next[convKey] = ts;
+              }
+              try {
+                localStorage.setItem(`syroo_last_seen_v1_${userId}`, JSON.stringify(next));
+              } catch { /* ignore */ }
+              return next;
+            });
+          }
         }
       } catch {
-        // Ignore if read receipt tables haven't been migrated yet
+        // Ignore if conversation_read_receipts table hasn't been migrated yet
       }
 
       // Fetch last active timestamps from user_presence
@@ -1083,67 +1162,69 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, []);
 
   useEffect(() => {
-    // ALL users — INCLUDING 1st admin — send read receipts only when the chat is actually open
-    if (!tabFocused || !isSupabaseConfigured || !openConversationId) return;
-    const unseenFromOther = messages.filter((m) => m.sender_id !== userId && !m.seen_at && !lastSeenIdsRef.current.has(m.id));
-    if (unseenFromOther.length > 0) {
-      const ids = unseenFromOther.map((m) => m.id);
-      ids.forEach((id) => lastSeenIdsRef.current.add(id));
-      supabase.rpc("mark_messages_seen", { message_ids: ids }).then();
+    // Strictly mark messages seen ONLY in the exact currently open & focused conversation
+    if (!tabFocused || !openConversationId || openConversationId !== activeConversationId) return;
+    const convMessages = messages.filter(
+      (m) => getConversationKey(m.conversation_id) === openConversationId
+    );
+    if (isSupabaseConfigured) {
+      const unseenFromOther = convMessages.filter(
+        (m) => m.sender_id !== userId && !m.seen_at && !lastSeenIdsRef.current.has(m.id)
+      );
+      if (unseenFromOther.length > 0) {
+        const ids = unseenFromOther.map((m) => m.id);
+        ids.forEach((id) => lastSeenIdsRef.current.add(id));
+        supabase.rpc("mark_messages_seen", { message_ids: ids }).then();
+      }
     }
 
     let latestPersisted: Message | null = null;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
+    for (let i = convMessages.length - 1; i >= 0; i--) {
+      const m = convMessages[i];
       if (!m.id.startsWith("optimistic-") && m.file_type !== "ai" && m.file_type !== "ai-image") {
         latestPersisted = m;
         break;
       }
     }
-    if (latestPersisted && lastReportedSeenMsgIdRef.current !== latestPersisted.id) {
-      lastReportedSeenMsgIdRef.current = latestPersisted.id;
-      const nowIso = new Date().toISOString();
-      const receipt: ReadReceiptRow = {
-        user_id: userId,
-        last_seen_message_id: latestPersisted.id,
-        last_seen_created_at: latestPersisted.created_at,
-        seen_at: nowIso,
-      };
-      setReadReceipts((prev) => ({ ...prev, [userId]: receipt }));
-      (supabase.from("chat_read_receipts" as any) as any)
-        .upsert(receipt, { onConflict: "user_id" })
-        .then(() => {}, () => {});
-      messagesChannelRef.current?.send({
-        type: "broadcast",
-        event: "read_receipt",
-        payload: receipt,
-      });
+    if (
+      latestPersisted &&
+      lastReportedSeenByConvRef.current[openConversationId] !== latestPersisted.id
+    ) {
+      markConversationSeen(openConversationId, latestPersisted);
     }
-  }, [messages, tabFocused, userId, openConversationId]);
+  }, [messages, tabFocused, userId, openConversationId, activeConversationId, markConversationSeen]);
 
-  // Realtime subscription for per-user read receipts table (INCLUDING 1st admin)
+  // Realtime subscription for strictly per-conversation read receipts
   useEffect(() => {
     if (!isSupabaseConfigured) return;
     const channel = supabase
-      .channel("syroo-read-receipts-rt")
+      .channel("syroo-conv-read-receipts-rt")
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "chat_read_receipts" },
+        { event: "*", schema: "public", table: "conversation_read_receipts" },
         (payload) => {
           if (payload.eventType === "DELETE") {
-            const oldRow = payload.old as { user_id?: string } | undefined;
-            if (oldRow?.user_id) {
-              setReadReceipts((prev) => {
-                const next = { ...prev };
-                delete next[oldRow.user_id!];
-                return next;
+            const oldRow = payload.old as { conversation_key?: string; user_id?: string } | undefined;
+            if (oldRow?.conversation_key && oldRow?.user_id) {
+              setReadReceiptsByConv((prev) => {
+                const convMap = prev[oldRow.conversation_key!];
+                if (!convMap) return prev;
+                const nextConv = { ...convMap };
+                delete nextConv[oldRow.user_id!];
+                return { ...prev, [oldRow.conversation_key!]: nextConv };
               });
             }
             return;
           }
-          const row = payload.new as ReadReceiptRow | undefined;
-          if (!row?.user_id) return;
-          setReadReceipts((prev) => ({ ...prev, [row.user_id]: row }));
+          const row = payload.new as ConversationReadReceipt | undefined;
+          if (!row?.conversation_key || !row?.user_id) return;
+          setReadReceiptsByConv((prev) => ({
+            ...prev,
+            [row.conversation_key]: {
+              ...(prev[row.conversation_key] || {}),
+              [row.user_id]: row,
+            },
+          }));
         }
       )
       .subscribe();
@@ -1174,10 +1255,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       .on("postgres_changes", { event: "DELETE", schema: "public", table: "messages" }, (payload) => {
         setMessages((prev) => prev.filter((m) => m.id !== payload.old.id));
       })
-      .on("broadcast", { event: "read_receipt" }, (payload) => {
-        const row = payload.payload as ReadReceiptRow | undefined;
-        if (!row?.user_id) return;
-        setReadReceipts((prev) => ({ ...prev, [row.user_id]: row }));
+      .on("broadcast", { event: "conv_read_receipt" }, (payload) => {
+        const row = payload.payload as ConversationReadReceipt | undefined;
+        if (!row?.conversation_key || !row?.user_id) return;
+        setReadReceiptsByConv((prev) => ({
+          ...prev,
+          [row.conversation_key]: {
+            ...(prev[row.conversation_key] || {}),
+            [row.user_id]: row,
+          },
+        }));
       })
       .subscribe();
     messagesChannelRef.current = channel;
@@ -1677,12 +1764,28 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, [voicePreviewUrl, revokeTrackedObjectUrl]);
 
   const handleSelectConversation = useCallback((convId: string) => {
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    broadcastTyping(false);
     setActiveConversationId(convId);
     setMobileView("chat");
     setShowPresencePopup(false);
     setShowAiPopup(false);
     setShowVideoCallPopup(false);
     setReplyTo(null);
+    setEditingMessage(null);
+    setEditText("");
+    setEditBubbleWidth(null);
+    setActionMenuState(null);
+    setEmojiPickerState(null);
+    setSeenByModalMsg(null);
+    setReactionsModalMsgId(null);
+    setShowSlashMenu(false);
+    setMentionMatch(null);
+    setMentionActiveIndex(0);
+    setFirstUnreadId(null);
     initialScrollDoneRef.current = false;
     let latest: Message | null = null;
     for (let i = allMessages.length - 1; i >= 0; i--) {
@@ -1692,7 +1795,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       }
     }
     markConversationSeen(convId, latest);
-  }, [allMessages, markConversationSeen]);
+  }, [allMessages, markConversationSeen, broadcastTyping]);
 
   const handleStartDirectChat = useCallback(
     async (target: UserProfile) => {
@@ -2343,16 +2446,184 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     await supabase.from("game_sessions").update({ state: newState as unknown as Json, status: newState.player2 ? "active" : "waiting", winner: null, updated_at: new Date().toISOString() }).eq("id", session.id);
   };
 
+  const mentionCandidates = useMemo(
+    () =>
+      mentionMatch
+        ? getMentionCandidates({
+            query: mentionMatch.query,
+            conversationType: activeConversation.type,
+            members: activeChatMembers,
+            currentUserId: userId,
+            onlineUserIds: visibleOnlineUserIds,
+          })
+        : [],
+    [mentionMatch, activeConversation.type, activeChatMembers, userId, visibleOnlineUserIds]
+  );
+
+  useEffect(() => {
+    setMentionActiveIndex((prev) =>
+      mentionCandidates.length === 0 ? 0 : Math.min(prev, mentionCandidates.length - 1)
+    );
+  }, [mentionCandidates.length]);
+
+  const updateMentionFromInput = useCallback((val: string, cursorPos: number) => {
+    const match = extractMentionQuery(val, cursorPos);
+    setMentionMatch(match);
+    if (!match) setMentionActiveIndex(0);
+  }, []);
+
+  const handleMentionSelect = useCallback(
+    (candidate: MentionCandidate) => {
+      if (!mentionMatch) return;
+      const { nextText, nextCursor } = applyMentionSelection(text, mentionMatch, candidate.handle);
+      setText(nextText);
+      setMentionMatch(null);
+      setMentionActiveIndex(0);
+      requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCursor, nextCursor);
+        }
+      });
+    },
+    [mentionMatch, text]
+  );
+
+  const handleMentionProfileClick = useCallback(
+    (handle: string) => {
+      const clean = handle.toLowerCase();
+      if (clean === "all" || clean === "ai" || clean === "ai-image") return;
+      const target = membersList.find((m) => m.username.toLowerCase() === clean);
+      if (target) setProfileCardUser(target);
+    },
+    [membersList]
+  );
+
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setText(val);
-    setShowSlashMenu((val.startsWith("/") || val.startsWith("@")) && val.length >= 1);
-    broadcastTyping(true);
-    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    typingTimeoutRef.current = setTimeout(() => broadcastTyping(false), 2000);
+    setShowSlashMenu(val.startsWith("/") && val.length >= 1);
+    updateMentionFromInput(val, e.target.selectionStart ?? val.length);
+    if (val.trim().length > 0) {
+      broadcastTyping(true);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = setTimeout(() => broadcastTyping(false), 2000);
+    } else {
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      broadcastTyping(false);
+    }
   };
 
-  const handleSlashSelect = (cmd: string) => { setText(cmd); setShowSlashMenu(false); textareaRef.current?.focus(); };
+  const handleSlashSelect = (cmd: string) => { setText(cmd); setShowSlashMenu(false); setMentionMatch(null); textareaRef.current?.focus(); };
+
+  const handleCameraCaptureSend = async ({
+    file,
+    caption,
+    isSpoiler: camSpoiler,
+    isViewOnce: camViewOnce,
+  }: CameraCaptureResult) => {
+    setShowCameraModal(false);
+    if (isMuted) {
+      toast({ title: "You are muted by an admin", variant: "destructive" });
+      return;
+    }
+    const baseFt = detectFileType(file);
+    const ft = camSpoiler && baseFt === "image" ? "spoiler" : baseFt;
+    const trimmedCaption = caption.trim() || null;
+
+    setSending(true);
+    try {
+      if (!isSupabaseConfigured) {
+        const previewUrl = await new Promise<string>((resolve) => {
+          if (file.type.startsWith("image/") && file.size <= 4 * 1024 * 1024) {
+            const reader = new FileReader();
+            reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : createTrackedObjectUrl(file));
+            reader.onerror = () => resolve(createTrackedObjectUrl(file));
+            reader.readAsDataURL(file);
+          } else {
+            resolve(createTrackedObjectUrl(file));
+          }
+        });
+        const saved = demoInsertMessage({
+          id: crypto.randomUUID(),
+          sender_id: userId,
+          content: trimmedCaption,
+          image_url: previewUrl,
+          reply_to_id: replyTo?.id || null,
+          file_type: ft,
+          created_at: new Date().toISOString(),
+          seen_at: null,
+          edited_at: null,
+          group_id: null,
+          is_spoiler: camSpoiler,
+          is_view_once: camViewOnce,
+          viewed_at: null,
+          conversation_id: activeConversationDbId,
+        });
+        setMessages((prev) => (prev.some((m) => m.id === saved.id) ? prev : [...prev, saved]));
+        setReplyTo(null);
+        return;
+      }
+
+      const uploadedUrl = await uploadFile(file);
+      if (!uploadedUrl) return;
+      const optimisticId = `optimistic-${Date.now()}`;
+      const optimisticMsg: Message = {
+        id: optimisticId,
+        sender_id: userId,
+        content: trimmedCaption,
+        image_url: uploadedUrl,
+        reply_to_id: replyTo?.id || null,
+        file_type: ft,
+        conversation_id: activeConversationDbId,
+        created_at: new Date().toISOString(),
+        seen_at: null,
+        edited_at: null,
+        is_view_once: camViewOnce,
+      } as unknown as Message;
+      setMessages((prev) => [...prev, optimisticMsg]);
+
+      const encryptedCaption = await encrypt(trimmedCaption);
+      const payload: any = {
+        sender_id: userId,
+        content: encryptedCaption,
+        image_url: uploadedUrl,
+        reply_to_id: replyTo?.id || null,
+        file_type: ft,
+        conversation_id: activeConversationDbId,
+      };
+      if (camViewOnce) payload.is_view_once = true;
+      const { data: insertedMsg } = await supabase
+        .from("messages")
+        .insert(payload as MessageInsert)
+        .select()
+        .single();
+      if (insertedMsg) {
+        const decryptedInserted = { ...(insertedMsg as unknown as Message), content: trimmedCaption };
+        setMessages((prev) => prev.map((m) => (m.id === optimisticId ? decryptedInserted : m)));
+        backupToDiscord({
+          content: trimmedCaption,
+          image_url: uploadedUrl,
+          file_type: ft,
+          reply_to_content: replyTo?.content || null,
+          reply_to_sender: replyTo ? getProfileName(replyTo.sender_id) : null,
+          timestamp: (insertedMsg as any).created_at || new Date().toISOString(),
+        });
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      }
+      setReplyTo(null);
+    } catch {
+      toast({ title: "Failed to send camera media", variant: "destructive" });
+    } finally {
+      setSending(false);
+      broadcastTyping(false);
+    }
+  };
 
   const scrollToMessage = async (msgId: string) => {
     const el = msgRefs.current[msgId];
@@ -2362,21 +2633,26 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       setTimeout(() => setHighlightedMsgId(null), 2000);
       return;
     }
-    // Message not in DOM — fetch it from DB then load backwards to that point
-    const { data: target } = await supabase.from("messages").select("created_at").eq("id", msgId).single();
+    if (!isSupabaseConfigured) return;
+    // Message not in DOM — fetch it from DB then load backwards within THIS conversation only
+    const { data: target } = await supabase.from("messages").select("created_at, conversation_id").eq("id", msgId).single();
     if (!target) return;
+    if (((target as { conversation_id?: string | null }).conversation_id ?? null) !== activeConversationDbId) return;
     const targetTs = (target as { created_at: string }).created_at;
-    // Load all messages from targetTs up to the oldest currently loaded, in batches
     let cursor = oldestCursorRef.current;
     let found = false;
     while (cursor && new Date(targetTs) < new Date(cursor)) {
-      const { data: batch } = await supabase
+      let query = supabase
         .from("messages")
         .select("*")
         .order("created_at", { ascending: false })
         .lt("created_at", cursor)
         .gte("created_at", targetTs)
         .limit(40);
+      query = activeConversationDbId
+        ? query.eq("conversation_id", activeConversationDbId)
+        : query.is("conversation_id", null);
+      const { data: batch } = await query;
       if (!batch || batch.length === 0) break;
       const sorted = [...batch].reverse();
       const decrypted = await decryptMessages(sorted as unknown as Message[]);
@@ -2901,10 +3177,32 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       toast({ title: "Failed to send message", variant: "destructive" });
       setMessages((prev) => prev.filter((m) => !m.id.startsWith("optimistic-")));
     }
-    finally { setText(""); clearImage(); setReplyTo(null); setSending(false); setShowSlashMenu(false); broadcastTyping(false); setFirstUnreadId(null); setNextViewOnce(false); textareaRef.current?.focus(); }
+    finally { setText(""); clearImage(); setReplyTo(null); setSending(false); setShowSlashMenu(false); setMentionMatch(null); setMentionActiveIndex(0); broadcastTyping(false); setFirstUnreadId(null); setNextViewOnce(false); textareaRef.current?.focus(); }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (mentionMatch && mentionCandidates.length > 0 && !showSlashMenu) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionActiveIndex((prev) => (prev + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionActiveIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+        e.preventDefault();
+        handleMentionSelect(mentionCandidates[mentionActiveIndex] || mentionCandidates[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMentionMatch(null);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   };
 
@@ -3120,11 +3418,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     return gapMs >= 5 * 60 * 1000;
   };
 
-  // Map each message ID to ALL users (INCLUDING 1st admin) whose latest seen position lands on that message
+  // Map each message ID to members of THIS conversation whose latest seen position lands on that message
   const seenAvatarsByMessageId = useMemo(() => {
-    const map: Record<string, Array<{ userId: string; profile?: UserProfile; seenAt: string }>> = {};
-    if (messages.length === 0) return map;
-
     const hiddenToVisibleId = new Map<string, string>();
     msgIdToGroup.forEach((group, firstId) => {
       for (const gm of group) {
@@ -3132,67 +3427,36 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
       }
     });
 
-    const msgById = new Map<string, Message>();
-    for (const m of messages) {
-      msgById.set(m.id, m);
-    }
-
-    Object.values(readReceipts).forEach((receipt) => {
-      if (!receipt?.user_id || !receipt.last_seen_message_id) return;
-      if (receipt.user_id === userId) return;
-      const p = profilesMap[receipt.user_id];
-
-      let targetMsg: Message | undefined = msgById.get(receipt.last_seen_message_id);
-      if (!targetMsg) {
-        const receiptTs = new Date(receipt.last_seen_created_at).getTime();
-        for (let i = messages.length - 1; i >= 0; i--) {
-          const m = messages[i];
-          if (m.id.startsWith("optimistic-") || m.file_type === "ai" || m.file_type === "ai-image") continue;
-          if (new Date(m.created_at).getTime() <= receiptTs) {
-            targetMsg = m;
-            break;
-          }
-        }
-      }
-      if (!targetMsg) return;
-
-      const renderedId = hiddenToVisibleId.get(targetMsg.id) || targetMsg.id;
-      const renderedMsg = msgById.get(renderedId) || targetMsg;
-
-      if (renderedMsg.sender_id === receipt.user_id) return;
-
-      if (!map[renderedMsg.id]) map[renderedMsg.id] = [];
-      map[renderedMsg.id].push({
-        userId: receipt.user_id,
-        profile: p,
-        seenAt: receipt.seen_at,
-      });
+    return computeSeenAvatarsForConversation({
+      conversationId: activeConversationId,
+      messages,
+      readReceiptsForConv: readReceiptsByConv[activeConversationId],
+      currentUserId: userId,
+      allowedMemberIds: activeMemberIdSet,
+      profilesMap,
+      hiddenToVisibleId,
     });
+  }, [
+    activeConversationId,
+    messages,
+    readReceiptsByConv,
+    userId,
+    activeMemberIdSet,
+    profilesMap,
+    msgIdToGroup,
+  ]);
 
-    return map;
-  }, [readReceipts, messages, userId, profilesMap, msgIdToGroup]);
-
-  // All users (INCLUDING 1st admin) who have seen a given message (for the tap-to-view "Seen by" popup)
+  // All members of THIS conversation who have seen a given message (for the tap-to-view "Seen by" popup)
   const getSeenUsersForMessage = useCallback(
-    (msg: Message) => {
-      const msgTs = new Date(msg.created_at).getTime();
-      const list: Array<{ userId: string; profile?: UserProfile; seenAt: string }> = [];
-      Object.values(readReceipts).forEach((receipt) => {
-        if (!receipt?.user_id || !receipt.last_seen_message_id) return;
-        if (receipt.user_id === msg.sender_id) return;
-        const p = profilesMap[receipt.user_id];
-        const receiptTs = new Date(receipt.last_seen_created_at).getTime();
-        if (receipt.last_seen_message_id === msg.id || receiptTs >= msgTs) {
-          list.push({
-            userId: receipt.user_id,
-            profile: p,
-            seenAt: receipt.seen_at,
-          });
-        }
-      });
-      return list.sort((a, b) => new Date(b.seenAt).getTime() - new Date(a.seenAt).getTime());
-    },
-    [readReceipts, profilesMap]
+    (msg: Message) =>
+      getSeenUsersForConversationMessage({
+        conversationId: activeConversationId,
+        msg,
+        readReceiptsForConv: readReceiptsByConv[activeConversationId],
+        allowedMemberIds: activeMemberIdSet,
+        profilesMap,
+      }),
+    [activeConversationId, readReceiptsByConv, activeMemberIdSet, profilesMap]
   );
 
   const shouldShowSenderHeader = (index: number): boolean => {
@@ -3691,7 +3955,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                              </div>
                              {msg.content && (
                                <div className={`px-3 py-2 rounded-xl text-sm w-fit max-w-full break-words ${isAiReply ? "bg-[#0d0d0d] text-white self-start border border-white/15" : isMine ? "bg-white text-black self-end" : "bg-[#111111] text-white border border-white/15 self-start"}`}>
-                                 <LinkifyText text={msg.content} isMine={isMine} createdAt={msg.created_at} />
+                                 <LinkifyText text={msg.content} isMine={isMine} createdAt={msg.created_at} currentUsername={userDisplayName} onMentionClick={handleMentionProfileClick} />
                                </div>
                              )}
                            </div>
@@ -3726,7 +3990,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                       // Pure rich embed — render naked, no bubble wrapper
                       <div className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}>
                         <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="card" />
-                        <LinkifyText text={msg.content!} isMine={isMine} createdAt={msg.created_at} />
+                        <LinkifyText text={msg.content!} isMine={isMine} createdAt={msg.created_at} currentUsername={userDisplayName} onMentionClick={handleMentionProfileClick} />
                       </div>
                     ) : isLinkOnly ? (
                       // Plain link — SEO/thumbnail card sits OUTSIDE the bubble (above), URL text stays in bubble
@@ -3751,10 +4015,10 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                         return (
                           <div className={`flex flex-col gap-1 ${isMine ? "items-end" : "items-start"}`}>
                             <ReplyPreviewBlock replyPreview={replyPreview} replierIsMine={isMine} msgIsMine={isMine} onJump={() => scrollToMessage(msg.reply_to_id!)} thumb={replyThumb} label={replyLabel} containerStyle="card" />
-                            <LinkifyText text={embedUrl} isMine={isMine} createdAt={msg.created_at} />
+                            <LinkifyText text={embedUrl} isMine={isMine} createdAt={msg.created_at} currentUsername={userDisplayName} onMentionClick={handleMentionProfileClick} />
                             {captionText && (
                               <div className={`rounded-2xl px-3.5 py-2 text-sm w-fit max-w-[75vw] ${isAiReply ? "bg-[#0d0d0d] text-white rounded-bl-md border border-white/15" : isMine ? "bg-chat-sent text-black rounded-br-md" : "bg-chat-received text-white rounded-bl-md"}`} style={{ overflowWrap: "break-word", wordBreak: "break-word" }}>
-                                {captionText}
+                                <LinkifyText text={captionText} isMine={isMine} createdAt={msg.created_at} currentUsername={userDisplayName} onMentionClick={handleMentionProfileClick} />
                               </div>
                             )}
                           </div>
@@ -3819,7 +4083,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                               {hasInline ? (
                                 <InlineInvisibleText text={msg.content} msgId={msg.id} revealedParts={revealedInlineParts} onRevealPart={toggleRevealInlinePart} />
                               ) : (
-                                <LinkifyText text={msg.content} isMine={isMine} createdAt={msg.created_at} />
+                                <LinkifyText text={msg.content} isMine={isMine} createdAt={msg.created_at} currentUsername={userDisplayName} onMentionClick={handleMentionProfileClick} />
                               )}
                             </p>
                           )
@@ -3870,7 +4134,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </div>
               )}
               {seenAtThisMsg.length > 0 && (
-                <div className="flex justify-end mt-1 mr-1 animate-message-in">
+                <div data-testid="seen-avatars-row" className="flex justify-end mt-1 mr-1 animate-message-in">
                   <button
                     type="button"
                     onClick={() => setSeenByModalMsg(msg)}
@@ -3901,20 +4165,20 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           );
         })}
 
-        {typingUsers.length > 0 && !aiThinking && (
-          <div className="flex justify-start animate-message-in">
+        {activeTypingUsers.length > 0 && !aiThinking && (
+          <div data-testid="typing-indicator" className="flex justify-start animate-message-in">
             <div className="flex items-center gap-2 max-w-[80%]">
               <UserAvatar
-                name={typingUsers[0].name}
-                avatarUrl={getSenderProfile(typingUsers[0].id)?.avatar_url}
+                name={activeTypingUsers[0].name}
+                avatarUrl={getSenderProfile(activeTypingUsers[0].id)?.avatar_url}
                 size="xs"
                 className="w-6 h-6"
               />
               <div className="bg-[#111111] border border-white/10 rounded-2xl rounded-bl-md px-3.5 py-2 flex items-center gap-2">
                 <span className="text-[11px] text-neutral-400">
-                  {typingUsers.length === 1
-                    ? `${typingUsers[0].name} is typing`
-                    : `${typingUsers.map((t) => t.name).slice(0, 2).join(", ")} ${typingUsers.length > 2 ? `+${typingUsers.length - 2}` : ""} typing`}
+                  {activeTypingUsers.length === 1
+                    ? `${activeTypingUsers[0].name} is typing`
+                    : `${activeTypingUsers.map((t) => t.name).slice(0, 2).join(", ")} ${activeTypingUsers.length > 2 ? `+${activeTypingUsers.length - 2}` : ""} typing`}
                 </span>
                 <div className="flex gap-1 items-center">
                   <span className="w-1.5 h-1.5 rounded-full bg-white/70 animate-typing-dot" style={{ animationDelay: "0ms" }} />
@@ -4080,24 +4344,71 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
       <div className={`px-3 shrink-0 relative ${(replyTo || imagePreview || imageFiles.length > 0 || (voicePreviewUrl && !isRecording)) ? "pb-3 pt-0" : "py-3"}`}>
         {showSlashMenu && <SlashCommandMenu filter={text} onSelect={handleSlashSelect} isAdmin={isAdmin} />}
+        {mentionMatch && mentionCandidates.length > 0 && !showSlashMenu && (
+          <MentionMenu
+            candidates={mentionCandidates}
+            activeIndex={mentionActiveIndex}
+            conversationTitle={activeConversation.title}
+            onSelect={handleMentionSelect}
+            onHoverIndex={setMentionActiveIndex}
+          />
+        )}
         {isMuted ? (
           <div className="flex items-center justify-center gap-2 bg-red-500/10 border border-red-500/30 rounded-full px-4 py-3 mx-auto max-w-2xl">
             <VolumeX className="w-4 h-4 text-red-400 shrink-0" />
             <span className="text-sm text-red-400 font-medium">You have been muted by the administrator</span>
           </div>
         ) : (
-          <div className={`flex items-end gap-1 sm:gap-2 bg-[#0a0a0a] border border-white/15 px-2.5 sm:px-4 py-2 mx-auto max-w-2xl relative transition-all duration-200 focus-within:border-white/40 ${(replyTo || imagePreview || imageFiles.length > 0 || (voicePreviewUrl && !isRecording)) ? "rounded-b-2xl rounded-t-none" : isMultiline ? "rounded-2xl" : "rounded-full"}`}>
-            <button onClick={() => fileInputRef.current?.click()} className="p-1.5 text-muted-foreground hover:text-primary transition-colors shrink-0 mb-0.5"><Paperclip className="w-5 h-5" /></button>
+          <div className={`flex items-end gap-0.5 sm:gap-1.5 bg-[#0a0a0a] border border-white/15 px-2 sm:px-3.5 py-2 mx-auto max-w-2xl relative transition-all duration-200 focus-within:border-white/40 ${(replyTo || imagePreview || imageFiles.length > 0 || (voicePreviewUrl && !isRecording)) ? "rounded-b-2xl rounded-t-none" : isMultiline ? "rounded-2xl" : "rounded-full"}`}>
+            <button
+              type="button"
+              data-testid="upload-media-btn"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Upload image, video, or file"
+              title="Upload image, video, or file"
+              className="p-1.5 text-muted-foreground hover:text-primary transition-colors shrink-0 mb-0.5"
+            >
+              <Paperclip className="w-5 h-5" />
+            </button>
             <input type="file" ref={fileInputRef} onChange={handleFileSelect} multiple accept="image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.json,*/*" className="hidden" />
-            {!text.trim() && !imageFile && !isRecording && !voicePreviewUrl && (
-              <button onClick={startRecording} className="p-1.5 text-muted-foreground hover:text-primary transition-colors shrink-0 mb-0.5"><Mic className="w-5 h-5" /></button>
+            <button
+              type="button"
+              data-testid="camera-capture-btn"
+              onClick={() => {
+                setShowEmojiGifPicker(false);
+                setShowSlashCommandPopup(false);
+                setShowCameraModal(true);
+              }}
+              aria-label="Open camera"
+              title="Camera (Photo & Video)"
+              className="p-1.5 text-muted-foreground hover:text-primary transition-colors shrink-0 mb-0.5"
+            >
+              <Camera className="w-5 h-5" />
+            </button>
+            {!text.trim() && !imageFile && imageFiles.length === 0 && !isRecording && !voicePreviewUrl && (
+              <button
+                type="button"
+                data-testid="voice-record-btn"
+                onClick={startRecording}
+                aria-label="Record voice message"
+                title="Voice message"
+                className="p-1.5 text-muted-foreground hover:text-primary transition-colors shrink-0 mb-0.5"
+              >
+                <Mic className="w-5 h-5" />
+              </button>
             )}
             <textarea
               ref={textareaRef}
               value={text}
               onChange={handleTextChange}
               onKeyDown={handleKeyDown}
-              placeholder="Message..."
+              onClick={(e) => updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onKeyUp={(e) => {
+                if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+                  updateMentionFromInput(e.currentTarget.value, e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+                }
+              }}
+              placeholder="Message... (@ to mention)"
               rows={1}
               className="flex-1 min-w-0 w-full min-h-[32px] leading-5 bg-transparent text-foreground placeholder:text-white/45 text-sm resize-none outline-none max-h-[200px] py-1.5 px-1"
             />
@@ -4509,6 +4820,12 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         }}
       />
 
+      <CameraCaptureModal
+        open={showCameraModal}
+        onClose={() => setShowCameraModal(false)}
+        onSend={handleCameraCaptureSend}
+      />
+
       {/* Left Pane: WhatsApp-style Conversations Sidebar (PC fixed left; Mobile full-screen list) */}
       <div
         className={`${
@@ -4552,7 +4869,25 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             {/* Mobile Back Button to Chats List */}
             <button
               type="button"
-              onClick={() => setMobileView("list")}
+              onClick={() => {
+                if (typingTimeoutRef.current) {
+                  clearTimeout(typingTimeoutRef.current);
+                  typingTimeoutRef.current = null;
+                }
+                broadcastTyping(false);
+                setReplyTo(null);
+                setEditingMessage(null);
+                setEditText("");
+                setEditBubbleWidth(null);
+                setActionMenuState(null);
+                setEmojiPickerState(null);
+                setSeenByModalMsg(null);
+                setReactionsModalMsgId(null);
+                setShowSlashMenu(false);
+                setMentionMatch(null);
+                setMentionActiveIndex(0);
+                setMobileView("list");
+              }}
               aria-label="Back to chats"
               className="md:hidden h-10 w-10 -ml-1.5 rounded-xl flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 transition-colors shrink-0"
             >
@@ -4604,11 +4939,11 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                   )}
                 </div>
                 <div className="flex items-center gap-1 text-xs text-neutral-400 truncate">
-                  {typingUsers.length > 0 && activeConversation.type === "global" ? (
+                  {activeTypingUsers.length > 0 ? (
                     <span className="text-white truncate">
-                      {typingUsers.length === 1
-                        ? `${typingUsers[0].name} is typing…`
-                        : `${typingUsers.length} people typing…`}
+                      {activeTypingUsers.length === 1
+                        ? `${activeTypingUsers[0].name} is typing…`
+                        : `${activeTypingUsers.length} people typing…`}
                     </span>
                   ) : activeConversation.type === "dm" && activeConversation.partner ? (
                     <span className="inline-flex items-center gap-1.5 truncate">
@@ -4690,7 +5025,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </div>
                 <RunCat
                   state={
-                    typingUsers.length > 0 && activeConversation.type === "global"
+                    activeTypingUsers.length > 0
                       ? "running"
                       : activeOnlineMembers.length > 0
                       ? "walking"

@@ -486,3 +486,16 @@ export function demoInsertMessage(msg: Message): Message {
   saveDemoStore(store);
   return msg;
 }
+
+export function demoMarkConversationSeen(receipt: DemoReadReceipt): void {
+  const store = loadDemoStore();
+  const idx = store.readReceipts.findIndex(
+    (r) => r.conversation_key === receipt.conversation_key && r.user_id === receipt.user_id
+  );
+  if (idx >= 0) {
+    store.readReceipts[idx] = receipt;
+  } else {
+    store.readReceipts = [...store.readReceipts, receipt];
+  }
+  saveDemoStore(store);
+}
