@@ -7,6 +7,8 @@ import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { CallOverlay } from "@/components/calls/CallOverlay";
+import { GroupCallProvider } from "@/contexts/GroupCallContext";
+import { GroupCallOverlay } from "@/components/calls/GroupCallOverlay";
 import { PWAProvider } from "@/contexts/PWAContext";
 import { OfflineIndicator } from "@/components/pwa/PWAInstallCard";
 import { AuthSkeleton, ChatSkeleton, SettingsSkeleton, AdminSkeleton } from "@/components/ChatSkeleton";
@@ -49,11 +51,14 @@ const App = () => (
       <PWAProvider>
         <AuthProvider>
           <CallProvider>
-            <BrowserRouter basename={import.meta.env.BASE_URL}>
-              <AppRoutes />
-              <OfflineIndicator />
-              <CallOverlay />
-            </BrowserRouter>
+            <GroupCallProvider>
+              <BrowserRouter basename={import.meta.env.BASE_URL}>
+                <AppRoutes />
+                <OfflineIndicator />
+                <CallOverlay />
+                <GroupCallOverlay />
+              </BrowserRouter>
+            </GroupCallProvider>
           </CallProvider>
         </AuthProvider>
       </PWAProvider>

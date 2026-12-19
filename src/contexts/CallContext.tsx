@@ -26,6 +26,7 @@ import {
   parseIceServers,
   reduceCallPhase,
 } from "@/lib/callLogic";
+import { isGlobalGroupCallBusy } from "@/lib/groupCallLogic";
 import {
   PeerSignalTransport,
   createCallLog,
@@ -38,6 +39,13 @@ import {
 } from "@/lib/callService";
 import { callAudio } from "@/lib/callAudio";
 import { loadDemoStore } from "@/lib/demoStore";
+import {
+  closeNotificationsByTag,
+  getNotificationPermission,
+  getNotificationsEnabled,
+  requestNotificationPermission,
+  showAppNotification,
+} from "@/lib/notifications";
 import { useToast } from "@/hooks/use-toast";
 
 const RING_TIMEOUT_MS = 35_000;
@@ -249,6 +257,7 @@ export const CallProvider = ({ children }: { children: ReactNode }) => {
       }
       notificationRef.current = null;
     }
+    void closeNotificationsByTag("syroo-incoming-call");
   }, []);
 
   const stopMediaTracks = useCallback(() => {
@@ -615,25 +624,16 @@ export const CallProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const showIncomingNotification = useCallback((callerName: string, callType: CallType) => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
     if (document.visibilityState === "visible" && document.hasFocus()) return;
-    if (Notification.permission !== "granted") return;
-    try {
-      closeNotification();
-      const notif = new Notification(`Incoming ${callType === "video" ? "Video" : "Voice"} Call`, {
-        body: `${callerName} is calling you on Syroo`,
-        icon: "/pwa-192x192.png",
-        tag: "syroo-incoming-call",
-        requireInteraction: true,
-      });
-      notif.onclick = () => {
-        window.focus();
-        notif.close();
-      };
-      notificationRef.current = notif;
-    } catch {
-      // ignore
-    }
+    closeNotification();
+    const notif = showAppNotification({
+      title: `Incoming ${callType === "video" ? "Video" : "Voice"} Call`,
+      body: `${callerName} is calling you on Syroo`,
+      icon: "/pwa-192x192.png",
+      tag: "syroo-incoming-call",
+      requireInteraction: true,
+    });
+    if (notif) notificationRef.current = notif;
   }, [closeNotification]);
 
   const lookupProfile = useCallback(async (targetId: string, signal: CallSignalPayload): Promise<UserProfile> => {
@@ -659,9 +659,9 @@ export const CallProvider = ({ children }: { children: ReactNode }) => {
       const current = activeCallRef.current;
 
       if (signal.kind === "invite") {
-        // Busy check: prevent multiple simultaneous calls
-        if (current && isCallBusyPhase(current.phase)) {
-          if (current.callId === signal.callId) return;
+        // Busy check: prevent multiple simultaneous calls (1:1 or group)
+        if ((current && isCallBusyPhase(current.phase)) || isGlobalGroupCallBusy()) {
+          if (current && current.callId === signal.callId) return;
           void sendCallSignal({
             kind: "busy",
             callId: signal.callId,
@@ -971,9 +971,13 @@ export const CallProvider = ({ children }: { children: ReactNode }) => {
         toast({ title: guard.reason || "Cannot place call right now.", variant: "destructive" });
         return;
       }
+      if (isGlobalGroupCallBusy()) {
+        toast({ title: "Leave your group call before placing a direct call.", variant: "destructive" });
+        return;
+      }
 
-      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
-        void Notification.requestPermission().catch(() => {});
+      if (getNotificationPermission() === "default" && getNotificationsEnabled()) {
+        void requestNotificationPermission();
       }
 
       if (endedResetTimerRef.current) {

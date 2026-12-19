@@ -63,9 +63,16 @@ import { UserAvatar } from "./chat/UserAvatar";
 import { CameraCaptureModal, type CameraCaptureResult } from "./chat/CameraCaptureModal";
 import { MentionMenu } from "./chat/MentionMenu";
 import { CallHistoryModal } from "./calls/CallHistoryModal";
+import { ActiveGroupCallBanner } from "./calls/ActiveGroupCallBanner";
 import { useCall } from "@/contexts/CallContext";
+import { useGroupCall } from "@/contexts/GroupCallContext";
 import { downloadFile, copyImageToClipboard } from "@/lib/mediaActions";
 import { backupSingleMessageToDiscord } from "@/lib/discordBackup";
+import {
+  formatMessageNotificationBody,
+  shouldNotifyForMessage,
+  showAppNotification,
+} from "@/lib/notifications";
 import {
   GLOBAL_CONVERSATION_ID,
   buildDmKey,
@@ -159,6 +166,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     isCallHistoryOpen,
     setCallHistoryOpen,
   } = useCall();
+  const { startGroupCall, activeRooms } = useGroupCall();
   const location = useLocation();
   const [activeConversationId, setActiveConversationId] = useState<string>(GLOBAL_CONVERSATION_ID);
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -805,6 +813,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   // Load all profiles & conversations (with preview fallback when Supabase env vars are unset)
   useEffect(() => {
     if (!isSupabaseConfigured) {
+      let knownDemoMsgIds: Set<string> | null = null;
       const syncDemo = () => {
         const store = loadDemoStore();
         const map: Record<string, UserProfile> = { [profile.id]: profile };
@@ -813,6 +822,31 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         setRawConversations(store.conversations);
         setRawConversationMembers(store.conversationMembers);
         setMessages(store.messages);
+        if (knownDemoMsgIds !== null) {
+          for (const msg of store.messages) {
+            if (knownDemoMsgIds.has(msg.id)) continue;
+            if (
+              shouldNotifyForMessage({
+                isSelf: msg.sender_id === profile.id,
+                isDeleted: false,
+                isTabFocused: tabFocusedRef.current,
+              })
+            ) {
+              const sender = map[msg.sender_id];
+              const senderName = sender?.full_name || sender?.username || "New message";
+              const msgConvKey = getConversationKey(msg.conversation_id);
+              showAppNotification({
+                title: msgConvKey === GLOBAL_CONVERSATION_ID ? `${senderName} · Global` : senderName,
+                body: formatMessageNotificationBody(msg.content, {
+                  fileType: msg.file_type,
+                  hasAttachment: Boolean(msg.image_url),
+                }),
+                tag: `syroo-msg-${msgConvKey}`,
+              });
+            }
+          }
+        }
+        knownDemoMsgIds = new Set(store.messages.map((m) => m.id));
         setOnlineUserIds(new Set([...store.onlineUserIds, profile.id]));
         setLastActiveMap(store.lastActiveMap);
         setMutedUsersSet(new Set(store.mutedUsernames.map((u) => u.toLowerCase())));
@@ -1322,7 +1356,25 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           if (hasOptimistic) return prev.map((m) => m.id.startsWith("optimistic-") && m.sender_id === newMsg.sender_id && m.content === newMsg.content ? newMsg : m);
           return [...prev, newMsg];
         });
-        if (newMsg.sender_id !== userId && !tabFocusedRef.current) setUnreadCount((c) => c + 1);
+        if (
+          shouldNotifyForMessage({
+            isSelf: newMsg.sender_id === userId,
+            isDeleted: false,
+            isTabFocused: tabFocusedRef.current,
+          })
+        ) {
+          setUnreadCount((c) => c + 1);
+          const sender = profilesMapRef.current[newMsg.sender_id];
+          const senderName = sender?.full_name || sender?.username || "New message";
+          showAppNotification({
+            title: msgConvKey === GLOBAL_CONVERSATION_ID ? `${senderName} · Global` : senderName,
+            body: formatMessageNotificationBody(newMsg.content, {
+              fileType: newMsg.file_type,
+              hasAttachment: Boolean(newMsg.image_url),
+            }),
+            tag: `syroo-msg-${msgConvKey}`,
+          });
+        }
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "messages" }, async (payload) => {
         const raw = payload.new as Message;
@@ -5398,7 +5450,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
               </div>
             </div>
 
-            {/* Voice & Video Call — real WebRTC calls in every individual DM chat; Coming soon popover for Global/Groups */}
+            {/* Voice & Video Call — real WebRTC calls in DMs, Groups, and Global Chat */}
             {activeConversation.type === "dm" && activeConversation.partner ? (
               <>
                 <button
@@ -5437,47 +5489,82 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </button>
               </>
             ) : (
-              <div ref={videoCallPopupRef} className="relative">
+              <>
                 <button
                   type="button"
+                  data-testid="group-voice-call-btn"
                   onClick={() => {
                     setShowPresencePopup(false);
                     setShowAiPopup(false);
-                    setShowVideoCallPopup((v) => !v);
+                    setShowVideoCallPopup(false);
+                    void startGroupCall({
+                      conversationKey: activeConversationId,
+                      conversationTitle: activeConversation.title,
+                      callType: "voice",
+                      members: activeChatMembers.map((m) => ({
+                        id: m.id,
+                        username: m.username,
+                        full_name: m.full_name || m.username,
+                        avatar_url: m.avatar_url ?? null,
+                        is_admin: Boolean(m.is_admin),
+                      })),
+                    });
                   }}
-                  aria-expanded={showVideoCallPopup}
-                  aria-haspopup="true"
-                  aria-label="Video Call"
-                  title="Video Call"
-                  className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
-                    showVideoCallPopup
-                      ? "bg-white/15 text-white"
+                  aria-label={`Start group voice call in ${activeConversation.title}`}
+                  title={
+                    activeRooms[activeConversationId]
+                      ? `Join active call (${activeRooms[activeConversationId].participantIds.length} in call)`
+                      : `Group voice call`
+                  }
+                  className={`relative h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
+                    activeRooms[activeConversationId]
+                      ? "text-emerald-400 hover:bg-emerald-500/15"
+                      : "text-neutral-300 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <Phone className="w-4 h-4 shrink-0" />
+                  {activeRooms[activeConversationId] && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="group-video-call-btn"
+                  onClick={() => {
+                    setShowPresencePopup(false);
+                    setShowAiPopup(false);
+                    setShowVideoCallPopup(false);
+                    void startGroupCall({
+                      conversationKey: activeConversationId,
+                      conversationTitle: activeConversation.title,
+                      callType: "video",
+                      members: activeChatMembers.map((m) => ({
+                        id: m.id,
+                        username: m.username,
+                        full_name: m.full_name || m.username,
+                        avatar_url: m.avatar_url ?? null,
+                        is_admin: Boolean(m.is_admin),
+                      })),
+                    });
+                  }}
+                  aria-label={`Start group video call in ${activeConversation.title}`}
+                  title={
+                    activeRooms[activeConversationId]
+                      ? `Join active video call (${activeRooms[activeConversationId].participantIds.length} in call)`
+                      : `Group video call`
+                  }
+                  className={`relative h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
+                    activeRooms[activeConversationId]
+                      ? "text-emerald-400 hover:bg-emerald-500/15"
                       : "text-neutral-300 hover:text-white hover:bg-white/10"
                   }`}
                 >
                   <Video className="w-4 h-4 shrink-0" />
+                  {activeRooms[activeConversationId] && (
+                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
                 </button>
-
-                <div
-                  className={`absolute top-full right-0 mt-2.5 z-[60] w-52 bg-[#0a0a0a] border border-white/15 rounded-xl shadow-2xl p-3 transition-all duration-200 origin-top-right ${
-                    showVideoCallPopup
-                      ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
-                      : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-white">
-                      <Video className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white leading-tight">Group Calls</p>
-                      <p className="text-[11px] text-neutral-400 leading-tight mt-0.5">
-                        Available in Direct Chats
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              </>
             )}
 
             {activeConversation.type === "group" && (
@@ -5493,6 +5580,20 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
             )}
           </div>
         </div>
+
+        {/* Live Join Banner when a Group / Global call is active */}
+        {activeConversation.type !== "dm" && (
+          <ActiveGroupCallBanner
+            conversationKey={activeConversationId}
+            availableMembers={activeChatMembers.map((m) => ({
+              id: m.id,
+              username: m.username,
+              full_name: m.full_name || m.username,
+              avatar_url: m.avatar_url ?? null,
+              is_admin: Boolean(m.is_admin),
+            }))}
+          />
+        )}
 
         {/* Active Chat Content */}
         <div className="flex-1 flex flex-col overflow-hidden relative min-w-0">
