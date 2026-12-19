@@ -36,8 +36,9 @@ import {
   demoSetApprovalStatus,
 } from "@/lib/demoStore";
 import { toast } from "@/hooks/use-toast";
+import { AdminGamesPanel } from "@/components/games/AdminGamesPanel";
 
-type AdminSection = "approvals" | "members" | "storage";
+type AdminSection = "approvals" | "members" | "games" | "storage";
 type ApprovalFilter = "pending" | "approved" | "rejected" | "all";
 
 const Admin = () => {
@@ -386,6 +387,7 @@ const Admin = () => {
   const navItems: Array<{ id: AdminSection; label: string; icon: typeof UserCheck; count?: number }> = [
     { id: "approvals", label: "Approvals", icon: UserCheck, count: pendingAccounts.length },
     { id: "members", label: "Members", icon: Users, count: approvedAccounts.length },
+    { id: "games", label: "Games Hub", icon: Gamepad2 },
     { id: "storage", label: "Chat & Storage", icon: Database },
   ];
 
@@ -454,7 +456,7 @@ const Admin = () => {
 
       {/* Mobile Navigation Tabs */}
       <div className="md:hidden sticky top-14 z-20 bg-[#050505] border-b border-white/10 px-3 py-2">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
           {navItems.map((item) => {
             const active = activeSection === item.id;
             return (
@@ -787,6 +789,9 @@ const Admin = () => {
                 </div>
               </section>
             )}
+
+            {/* SECTION: Games Hub Management */}
+            {activeSection === "games" && <AdminGamesPanel />}
 
             {/* SECTION 3: Chat & Storage Cleanup */}
             {activeSection === "storage" && (

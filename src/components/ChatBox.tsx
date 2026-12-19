@@ -17,7 +17,7 @@ import {
   Mic, Square, Trash2, VolumeX,
   History, Video, Users, Phone,
   Eye, EyeOff, SmilePlus, Sparkles,
-  ArrowLeft, Globe, MessageSquare, Info, ChevronDown,
+  ArrowLeft, Globe, MessageSquare, Info, ChevronDown, Gamepad2,
 } from "lucide-react";
 
 // ─── Chat sub-modules ──────────────────────────────────────────────────────────
@@ -66,6 +66,9 @@ import { CallHistoryModal } from "./calls/CallHistoryModal";
 import { ActiveGroupCallBanner } from "./calls/ActiveGroupCallBanner";
 import { useCall } from "@/contexts/CallContext";
 import { useGroupCall } from "@/contexts/GroupCallContext";
+import { GamePickerModal } from "./games/GamePickerModal";
+import { ChatGameInviteCard } from "./games/ChatGameInviteCard";
+import { parseGameInviteMessage } from "@/lib/games/catalog";
 import { downloadFile, copyImageToClipboard } from "@/lib/mediaActions";
 import { backupSingleMessageToDiscord } from "@/lib/discordBackup";
 import {
@@ -167,6 +170,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     setCallHistoryOpen,
   } = useCall();
   const { startGroupCall, activeRooms } = useGroupCall();
+  const [showGamePicker, setShowGamePicker] = useState(false);
   const location = useLocation();
   const [activeConversationId, setActiveConversationId] = useState<string>(GLOBAL_CONVERSATION_ID);
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -397,6 +401,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
 
     const previewOf = (m?: Message): string | null => {
       if (!m) return null;
+      const gameInvite = parseGameInviteMessage(m.content);
+      if (gameInvite) return `Game invite: ${gameInvite.gameTitle}`;
       if (m.content?.startsWith("__GAME__:")) return "Game started";
       if (m.content === "__LEADERBOARD__") return "Leaderboard";
       if (m.content?.startsWith("__GROUP__:")) return "Photo album";
@@ -3873,6 +3879,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           const groupedReactions = getGroupedReactions(msgReactions);
           const isHighlighted = highlightedMsgId === msg.id;
           const seenAtThisMsg = seenAvatarsByMessageId[msg.id] || [];
+          const gameInviteMeta = parseGameInviteMessage(msg.content);
           const isGame = isGameMessage(msg.content);
           const isLeaderboard = msg.content === "__LEADERBOARD__";
           const isCall = isCallMessage(msg.content);
@@ -3903,7 +3910,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
               )}
               <div
                 className={`flex min-w-0 max-w-full ${isMine ? "justify-end" : "justify-start"} animate-message-in group ${isHighlighted ? "bg-white/10 rounded-xl transition-colors duration-500" : ""}`}
-                onClick={() => !isFullInvisible && !isGame && !isCall && handleMsgTap(msg.id)}
+                onClick={() => !isFullInvisible && !isGame && !gameInviteMeta && !isCall && handleMsgTap(msg.id)}
               >
                 {!isMine && (
                   <div className="w-7 mr-2 flex items-end pb-0.5 shrink-0">
@@ -4047,6 +4054,8 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                           </div>
                         );
                       })()
+                    ) : gameInviteMeta ? (
+                      <ChatGameInviteCard meta={gameInviteMeta} isMine={isMine} />
                     ) : isCall ? (
                       <CallMessageBubble content={msg.content!} isMine={isMine} senderName={isMine ? userFullName : getProfileName(msg.sender_id)} createdAt={msg.created_at} otherDisplayName={getProfileName(msg.sender_id)} />
                     ) : isLeaderboard ? (
@@ -5074,6 +5083,16 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         }}
       />
 
+      <GamePickerModal
+        open={showGamePicker}
+        onClose={() => setShowGamePicker(false)}
+        mode={activeConversation.type === "dm" ? "duel" : "party"}
+        conversationKey={activeConversationId}
+        conversationDbId={activeConversationDbId}
+        conversationTitle={activeConversation.title}
+        targetUserId={activeConversation.type === "dm" ? activeConversation.partner?.id : undefined}
+      />
+
       {/* Left Pane: WhatsApp-style Conversations Sidebar (PC fixed left; Mobile full-screen list) */}
       <div
         className={`${
@@ -5449,6 +5468,23 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </div>
               </div>
             </div>
+
+            {/* Multiplayer Games Hub Button */}
+            <button
+              type="button"
+              data-testid="chat-games-btn"
+              onClick={() => {
+                setShowPresencePopup(false);
+                setShowAiPopup(false);
+                setShowVideoCallPopup(false);
+                setShowGamePicker(true);
+              }}
+              aria-label={activeConversation.type === "dm" ? "Challenge to a 1v1 game" : "Launch group party game"}
+              title={activeConversation.type === "dm" ? "Play 1v1 game" : "Play group party game"}
+              className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0" />
+            </button>
 
             {/* Voice & Video Call — real WebRTC calls in DMs, Groups, and Global Chat */}
             {activeConversation.type === "dm" && activeConversation.partner ? (
