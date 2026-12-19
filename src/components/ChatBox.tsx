@@ -15,7 +15,7 @@ import type { Database as DB } from "@/integrations/supabase/types";
 import {
   Send, Paperclip, Camera, X, Reply, Check, Play, Volume2,
   Mic, Square, Trash2, VolumeX,
-  History, Video, Users,
+  History, Video, Users, Phone,
   Eye, EyeOff, SmilePlus, Sparkles,
   ArrowLeft, Globe, MessageSquare, Info, ChevronDown,
 } from "lucide-react";
@@ -62,6 +62,8 @@ import { SpoilerImage } from "./chat/SpoilerImage";
 import { UserAvatar } from "./chat/UserAvatar";
 import { CameraCaptureModal, type CameraCaptureResult } from "./chat/CameraCaptureModal";
 import { MentionMenu } from "./chat/MentionMenu";
+import { CallHistoryModal } from "./calls/CallHistoryModal";
+import { useCall } from "@/contexts/CallContext";
 import { downloadFile, copyImageToClipboard } from "@/lib/mediaActions";
 import { backupSingleMessageToDiscord } from "@/lib/discordBackup";
 import {
@@ -151,6 +153,12 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   }, [onlineUserIds, profilesMap]);
 
   // ── Multi-conversation state (Global Chat, Personal DMs, Groups) ───────────
+  const {
+    startCall,
+    missedCallCount,
+    isCallHistoryOpen,
+    setCallHistoryOpen,
+  } = useCall();
   const location = useLocation();
   const [activeConversationId, setActiveConversationId] = useState<string>(GLOBAL_CONVERSATION_ID);
   const [sidebarSearch, setSidebarSearch] = useState("");
@@ -4916,18 +4924,46 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
                 </div>
 
                 {!isSelf && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = profileCardUser;
-                      setProfileCardUser(null);
-                      void handleStartDirectChat(target);
-                    }}
-                    className="mt-4 w-full h-10 rounded-xl bg-white text-black text-xs font-semibold hover:bg-white/90 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Message @{profileCardUser.username}</span>
-                  </button>
+                  <div className="mt-4 w-full space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = profileCardUser;
+                        setProfileCardUser(null);
+                        void handleStartDirectChat(target);
+                      }}
+                      className="w-full h-10 rounded-xl bg-white text-black text-xs font-semibold hover:bg-white/90 transition-colors flex items-center justify-center gap-2"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Message @{profileCardUser.username}</span>
+                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = profileCardUser;
+                          setProfileCardUser(null);
+                          void startCall(target, "voice");
+                        }}
+                        className="h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Voice</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = profileCardUser;
+                          setProfileCardUser(null);
+                          void startCall(target, "video");
+                        }}
+                        className="h-9 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 text-white text-xs font-medium transition-colors flex items-center justify-center gap-1.5"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>Video</span>
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
             </div>
@@ -4975,6 +5011,17 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
         onSend={handleCameraCaptureSend}
       />
 
+      <CallHistoryModal
+        open={isCallHistoryOpen}
+        onClose={() => setCallHistoryOpen(false)}
+        currentUserId={userId}
+        profilesMap={profilesMap}
+        onlineUserIds={visibleOnlineUserIds}
+        onCallUser={(peer, type) => {
+          void startCall(peer, type);
+        }}
+      />
+
       {/* Left Pane: WhatsApp-style Conversations Sidebar (PC fixed left; Mobile full-screen list) */}
       <div
         className={`${
@@ -4994,10 +5041,12 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
           onlineUserIds={visibleOnlineUserIds}
           visibleMembers={visibleMembers}
           pendingApprovalsCount={pendingApprovalsCount}
+          missedCallCount={missedCallCount}
           mobileTab={mobileTab}
           onMobileTabChange={setMobileTab}
           onOpenNewDm={() => setShowNewDm(true)}
           onOpenNewGroup={() => setShowNewGroup(true)}
+          onOpenCallHistory={() => setCallHistoryOpen(true)}
           onStartDirectChat={(member) => {
             void handleStartDirectChat(member);
           }}
@@ -5349,46 +5398,87 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
               </div>
             </div>
 
-            {/* Video Call icon — Coming soon popover */}
-            <div ref={videoCallPopupRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPresencePopup(false);
-                  setShowAiPopup(false);
-                  setShowVideoCallPopup((v) => !v);
-                }}
-                aria-expanded={showVideoCallPopup}
-                aria-haspopup="true"
-                aria-label="Video Call"
-                title="Video Call"
-                className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
-                  showVideoCallPopup
-                    ? "bg-white/15 text-white"
-                    : "text-neutral-300 hover:text-white hover:bg-white/10"
-                }`}
-              >
-                <Video className="w-4 h-4 shrink-0" />
-              </button>
+            {/* Voice & Video Call — real WebRTC calls in every individual DM chat; Coming soon popover for Global/Groups */}
+            {activeConversation.type === "dm" && activeConversation.partner ? (
+              <>
+                <button
+                  type="button"
+                  data-testid="dm-voice-call-btn"
+                  onClick={() => {
+                    setShowPresencePopup(false);
+                    setShowAiPopup(false);
+                    setShowVideoCallPopup(false);
+                    void startCall(activeConversation.partner!, "voice", {
+                      conversationId: activeConversationDbId,
+                    });
+                  }}
+                  aria-label={`Voice call ${activeConversation.partner.full_name}`}
+                  title={`Voice call ${activeConversation.partner.full_name}`}
+                  className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                  <Phone className="w-4 h-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="dm-video-call-btn"
+                  onClick={() => {
+                    setShowPresencePopup(false);
+                    setShowAiPopup(false);
+                    setShowVideoCallPopup(false);
+                    void startCall(activeConversation.partner!, "video", {
+                      conversationId: activeConversationDbId,
+                    });
+                  }}
+                  aria-label={`Video call ${activeConversation.partner.full_name}`}
+                  title={`Video call ${activeConversation.partner.full_name}`}
+                  className="h-9 w-9 rounded-lg flex items-center justify-center text-neutral-300 hover:text-white hover:bg-white/10 transition-colors"
+                >
+                  <Video className="w-4 h-4 shrink-0" />
+                </button>
+              </>
+            ) : (
+              <div ref={videoCallPopupRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPresencePopup(false);
+                    setShowAiPopup(false);
+                    setShowVideoCallPopup((v) => !v);
+                  }}
+                  aria-expanded={showVideoCallPopup}
+                  aria-haspopup="true"
+                  aria-label="Video Call"
+                  title="Video Call"
+                  className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
+                    showVideoCallPopup
+                      ? "bg-white/15 text-white"
+                      : "text-neutral-300 hover:text-white hover:bg-white/10"
+                  }`}
+                >
+                  <Video className="w-4 h-4 shrink-0" />
+                </button>
 
-              <div
-                className={`absolute top-full right-0 mt-2.5 z-[60] w-48 bg-[#0a0a0a] border border-white/15 rounded-xl shadow-2xl p-3 transition-all duration-200 origin-top-right ${
-                  showVideoCallPopup
-                    ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
-                    : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-white">
-                    <Video className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-white leading-tight">Video Call</p>
-                    <p className="text-[11px] text-neutral-400 leading-tight mt-0.5">Coming soon</p>
+                <div
+                  className={`absolute top-full right-0 mt-2.5 z-[60] w-52 bg-[#0a0a0a] border border-white/15 rounded-xl shadow-2xl p-3 transition-all duration-200 origin-top-right ${
+                    showVideoCallPopup
+                      ? "opacity-100 scale-100 translate-y-0 pointer-events-auto"
+                      : "opacity-0 scale-95 -translate-y-1 pointer-events-none"
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-white/10 border border-white/10 flex items-center justify-center shrink-0 text-white">
+                      <Video className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white leading-tight">Group Calls</p>
+                      <p className="text-[11px] text-neutral-400 leading-tight mt-0.5">
+                        Available in Direct Chats
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {activeConversation.type === "group" && (
               <button

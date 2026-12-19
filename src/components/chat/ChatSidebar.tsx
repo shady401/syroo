@@ -10,6 +10,7 @@ import {
   Settings,
   LogOut,
   MessageSquare,
+  Phone,
   X,
 } from "lucide-react";
 import { UserAvatar } from "./UserAvatar";
@@ -29,10 +30,12 @@ interface ChatSidebarProps {
   onlineUserIds: Set<string>;
   visibleMembers: UserProfile[];
   pendingApprovalsCount: number;
+  missedCallCount?: number;
   mobileTab: "chats" | "people";
   onMobileTabChange: (tab: "chats" | "people") => void;
   onOpenNewDm: () => void;
   onOpenNewGroup: () => void;
+  onOpenCallHistory?: () => void;
   onStartDirectChat: (member: UserProfile) => void;
   onOpenProfileCard: (member: UserProfile) => void;
   onLogout: () => void;
@@ -67,10 +70,12 @@ export const ChatSidebar = ({
   onlineUserIds,
   visibleMembers,
   pendingApprovalsCount,
+  missedCallCount = 0,
   mobileTab,
   onMobileTabChange,
   onOpenNewDm,
   onOpenNewGroup,
+  onOpenCallHistory,
   onStartDirectChat,
   onOpenProfileCard,
   onLogout,
@@ -127,30 +132,57 @@ export const ChatSidebar = ({
             <h1 className="font-syne text-base font-bold tracking-tight text-white leading-none">
               Syroo
             </h1>
-            <p className="text-[11px] text-white/45 mt-0.5 tabular-nums truncate">
-              {totalOnlineCount} online · {visibleMembers.length} members
+            <p
+              title={`${totalOnlineCount} online · ${visibleMembers.length} members`}
+              className="text-[11px] text-white/45 mt-0.5 tabular-nums truncate"
+            >
+              {totalOnlineCount} online
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
+          {onOpenCallHistory && (
+            <button
+              type="button"
+              data-testid="open-call-history-btn"
+              onClick={onOpenCallHistory}
+              title="Call history"
+              aria-label={
+                missedCallCount > 0
+                  ? `Call history (${missedCallCount} missed)`
+                  : "Call history"
+              }
+              className="relative h-8 w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <Phone className="w-[16px] h-[16px]" />
+              {missedCallCount > 0 && (
+                <span
+                  data-testid="missed-call-badge"
+                  className="absolute -top-0.5 -right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums"
+                >
+                  {missedCallCount > 99 ? "99+" : missedCallCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenNewDm}
             title="New direct message"
             aria-label="New direct message"
-            className="h-9 w-9 md:h-8 md:w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
           >
-            <MessageSquarePlus className="w-[18px] h-[18px]" />
+            <MessageSquarePlus className="w-[17px] h-[17px]" />
           </button>
           <button
             type="button"
             onClick={onOpenNewGroup}
             title="Create group"
             aria-label="Create group"
-            className="h-9 w-9 md:h-8 md:w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
           >
-            <UserPlus className="w-[18px] h-[18px]" />
+            <UserPlus className="w-[17px] h-[17px]" />
           </button>
           {currentUser.is_admin && (
             <button
@@ -158,12 +190,12 @@ export const ChatSidebar = ({
               onClick={() => navigate("/admin")}
               title="Open Admin Console"
               aria-label="Open Admin Console"
-              className="relative h-9 md:h-8 px-2.5 rounded-lg hidden md:flex items-center gap-1.5 text-xs font-medium text-white bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 transition-colors"
+              className="relative h-8 px-2 ml-0.5 rounded-lg hidden md:flex items-center gap-1 text-xs font-medium text-white bg-white/[0.08] hover:bg-white/[0.15] border border-white/10 transition-colors"
             >
               <Shield className="w-3.5 h-3.5" />
               <span>Admin</span>
               {pendingApprovalsCount > 0 && (
-                <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white text-black text-[10px] font-bold flex items-center justify-center tabular-nums">
+                <span className="min-w-[16px] h-[16px] px-1 rounded-full bg-white text-black text-[10px] font-bold flex items-center justify-center tabular-nums">
                   {pendingApprovalsCount}
                 </span>
               )}

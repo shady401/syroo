@@ -5,6 +5,7 @@ import type {
   ConversationMemberRow,
   ApprovalStatus,
 } from "@/components/chat/types";
+import type { CallLogRow } from "./callTypes";
 import { buildDmKey, GLOBAL_CONVERSATION_ID } from "./chatLogic";
 
 const STORAGE_KEY = "syroo_preview_store_v1";
@@ -30,6 +31,7 @@ export interface DemoStoreState {
   onlineUserIds: string[];
   lastActiveMap: Record<string, string>;
   readReceipts: DemoReadReceipt[];
+  callLogs?: CallLogRow[];
 }
 
 const minutesAgo = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString();
@@ -255,6 +257,34 @@ function createInitialState(): DemoStoreState {
       dev_kiran: minutesAgo(18),
     },
     readReceipts,
+    callLogs: [
+      {
+        id: "30000000-0000-4000-8000-000000000001",
+        conversation_id: dmConvId,
+        caller_id: mayaId,
+        callee_id: adminId,
+        call_type: "voice",
+        status: "ended",
+        started_at: minutesAgo(95),
+        answered_at: minutesAgo(94),
+        ended_at: minutesAgo(90),
+        duration_seconds: 248,
+        ended_reason: "hangup",
+      },
+      {
+        id: "30000000-0000-4000-8000-000000000002",
+        conversation_id: dmConvId,
+        caller_id: mayaId,
+        callee_id: adminId,
+        call_type: "video",
+        status: "missed",
+        started_at: minutesAgo(32),
+        answered_at: null,
+        ended_at: minutesAgo(31),
+        duration_seconds: 0,
+        ended_reason: "timeout",
+      },
+    ],
   };
 }
 
@@ -286,17 +316,22 @@ export function saveDemoStore(next: DemoStoreState): void {
 
 export function subscribeDemoStore(listener: () => void): () => void {
   const onEvent = () => listener();
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === STORAGE_KEY || e.key === SESSION_KEY) {
+      listener();
+    }
+  };
   window.addEventListener(CHANGE_EVENT, onEvent);
-  window.addEventListener("storage", onEvent);
+  window.addEventListener("storage", onStorage);
   return () => {
     window.removeEventListener(CHANGE_EVENT, onEvent);
-    window.removeEventListener("storage", onEvent);
+    window.removeEventListener("storage", onStorage);
   };
 }
 
 export function getDemoSessionUserId(): string | null {
   try {
-    return localStorage.getItem(SESSION_KEY);
+    return sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
   } catch {
     return null;
   }
@@ -304,8 +339,13 @@ export function getDemoSessionUserId(): string | null {
 
 export function setDemoSessionUserId(uid: string | null): void {
   try {
-    if (uid) localStorage.setItem(SESSION_KEY, uid);
-    else localStorage.removeItem(SESSION_KEY);
+    if (uid) {
+      sessionStorage.setItem(SESSION_KEY, uid);
+      localStorage.setItem(SESSION_KEY, uid);
+    } else {
+      sessionStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SESSION_KEY);
+    }
     window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
   } catch {
     // ignore
@@ -493,9 +533,62 @@ export function demoMarkConversationSeen(receipt: DemoReadReceipt): void {
     (r) => r.conversation_key === receipt.conversation_key && r.user_id === receipt.user_id
   );
   if (idx >= 0) {
+    const existing = store.readReceipts[idx];
+    if (
+      existing.last_seen_message_id === receipt.last_seen_message_id &&
+      existing.last_seen_created_at === receipt.last_seen_created_at
+    ) {
+      return;
+    }
     store.readReceipts[idx] = receipt;
   } else {
     store.readReceipts = [...store.readReceipts, receipt];
   }
+  saveDemoStore(store);
+}
+
+export function demoGetCallLogs(userId: string): CallLogRow[] {
+  const store = loadDemoStore();
+  const list = Array.isArray(store.callLogs) ? store.callLogs : [];
+  return list
+    .filter((c) => c.caller_id === userId || c.callee_id === userId)
+    .sort((a, b) => new Date(b.started_at).getTime() - new Date(a.started_at).getTime());
+}
+
+export function demoUpsertCallLog(log: CallLogRow): CallLogRow {
+  const store = loadDemoStore();
+  const list = Array.isArray(store.callLogs) ? [...store.callLogs] : [];
+  const idx = list.findIndex((c) => c.id === log.id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...log };
+  } else {
+    list.unshift(log);
+  }
+  store.callLogs = list.slice(0, 200);
+  saveDemoStore(store);
+  return log;
+}
+
+export function demoUpdateCallLog(id: string, patch: Partial<CallLogRow>): CallLogRow | null {
+  const store = loadDemoStore();
+  const list = Array.isArray(store.callLogs) ? [...store.callLogs] : [];
+  const idx = list.findIndex((c) => c.id === id);
+  if (idx < 0) return null;
+  const existing = list[idx];
+  const hasChange = Object.entries(patch).some(
+    ([k, v]) => existing[k as keyof CallLogRow] !== v
+  );
+  if (!hasChange) return existing;
+  const updated: CallLogRow = { ...existing, ...patch, updated_at: new Date().toISOString() };
+  list[idx] = updated;
+  store.callLogs = list;
+  saveDemoStore(store);
+  return updated;
+}
+
+export function demoDeleteCallLog(id: string): void {
+  const store = loadDemoStore();
+  const list = Array.isArray(store.callLogs) ? store.callLogs : [];
+  store.callLogs = list.filter((c) => c.id !== id);
   saveDemoStore(store);
 }

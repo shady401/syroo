@@ -5,6 +5,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { CallProvider } from "@/contexts/CallContext";
+import { CallOverlay } from "@/components/calls/CallOverlay";
 import { PWAProvider } from "@/contexts/PWAContext";
 import { OfflineIndicator } from "@/components/pwa/PWAInstallCard";
 import { AuthSkeleton, ChatSkeleton, SettingsSkeleton, AdminSkeleton } from "@/components/ChatSkeleton";
@@ -46,10 +48,13 @@ const App = () => (
       <Sonner />
       <PWAProvider>
         <AuthProvider>
-          <BrowserRouter basename={import.meta.env.BASE_URL}>
-            <AppRoutes />
-            <OfflineIndicator />
-          </BrowserRouter>
+          <CallProvider>
+            <BrowserRouter basename={import.meta.env.BASE_URL}>
+              <AppRoutes />
+              <OfflineIndicator />
+              <CallOverlay />
+            </BrowserRouter>
+          </CallProvider>
         </AuthProvider>
       </PWAProvider>
     </TooltipProvider>

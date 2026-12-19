@@ -96,8 +96,27 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       return;
     }
 
-    setUser({ id: found.id, email: found.email } as User);
-    setProfileState(found);
+    setUser((prev) =>
+      prev && prev.id === found.id && prev.email === found.email
+        ? prev
+        : ({ id: found.id, email: found.email } as User)
+    );
+    setProfileState((prev) => {
+      if (
+        prev &&
+        prev.id === found.id &&
+        prev.username === found.username &&
+        prev.full_name === found.full_name &&
+        prev.email === found.email &&
+        prev.avatar_url === found.avatar_url &&
+        prev.is_admin === found.is_admin &&
+        prev.approval_status === found.approval_status &&
+        prev.updated_at === found.updated_at
+      ) {
+        return prev;
+      }
+      return found;
+    });
     if (!found.is_admin) {
       const ban = store.bannedUsers[found.username.toLowerCase()];
       if (ban) {
