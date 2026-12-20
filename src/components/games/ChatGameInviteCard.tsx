@@ -23,7 +23,7 @@ export const ChatGameInviteCard = ({ meta, isMine }: ChatGameInviteCardProps) =>
       openRoom(liveRoom.id);
       return;
     }
-    void joinRoom(meta.roomId, asSpectator);
+    void joinRoom(meta.roomId, asSpectator, meta);
   };
 
   return (

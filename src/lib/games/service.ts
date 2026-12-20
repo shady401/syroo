@@ -68,6 +68,59 @@ function getLocalBc(): BroadcastChannel | null {
   return localBc;
 }
 
+export function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
+type SignalListener = {
+  userId: string;
+  onSignal: (signal: GameSignalPayload) => void;
+};
+
+let sharedLobbyChannel: ReturnType<typeof supabase.channel> | null = null;
+let sharedChannelReady: Promise<void> | null = null;
+const signalListeners = new Set<SignalListener>();
+
+function ensureSharedLobbyChannel() {
+  if (sharedLobbyChannel && sharedChannelReady) {
+    return { channel: sharedLobbyChannel, ready: sharedChannelReady };
+  }
+  const ch = supabase.channel("syroo-games-lobby", {
+    config: { broadcast: { self: false, ack: false } },
+  });
+  ch.on("broadcast", { event: "game_signal" }, ({ payload }) => {
+    const data = payload as GameSignalPayload | null;
+    if (!data || !data.kind) return;
+    signalListeners.forEach((listener) => {
+      if (data.fromUserId === listener.userId) return;
+      if (data.toUserId && data.toUserId !== listener.userId) return;
+      listener.onSignal(data);
+    });
+  });
+
+  sharedLobbyChannel = ch;
+  sharedChannelReady = new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const t = setTimeout(done, 2500);
+    ch.subscribe((status) => {
+      if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        clearTimeout(t);
+        done();
+      }
+    });
+  });
+  return { channel: sharedLobbyChannel, ready: sharedChannelReady };
+}
+
 export function subscribeGameSignals(
   currentUserId: string,
   onSignal: (signal: GameSignalPayload) => void
@@ -98,19 +151,18 @@ export function subscribeGameSignals(
     };
   }
 
-  const ch = supabase
-    .channel("syroo-games-lobby")
-    .on("broadcast", { event: "game_signal" }, ({ payload }) => {
-      const data = payload as GameSignalPayload | null;
-      if (!data || !data.kind) return;
-      if (data.fromUserId === currentUserId) return;
-      if (data.toUserId && data.toUserId !== currentUserId) return;
-      onSignal(data);
-    })
-    .subscribe();
+  const listener: SignalListener = { userId: currentUserId, onSignal };
+  signalListeners.add(listener);
+  ensureSharedLobbyChannel();
 
   return () => {
-    void supabase.removeChannel(ch);
+    signalListeners.delete(listener);
+    if (signalListeners.size === 0 && sharedLobbyChannel) {
+      const old = sharedLobbyChannel;
+      sharedLobbyChannel = null;
+      sharedChannelReady = null;
+      void supabase.removeChannel(old);
+    }
   };
 }
 
@@ -119,20 +171,12 @@ export async function broadcastGameSignal(signal: GameSignalPayload): Promise<vo
     getLocalBc()?.postMessage(signal);
     return;
   }
-  const ch = supabase.channel("syroo-games-lobby");
+  const { channel, ready } = ensureSharedLobbyChannel();
+  await ready;
   try {
-    await new Promise<void>((resolve) => {
-      const t = setTimeout(() => resolve(), 2000);
-      ch.subscribe((status) => {
-        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          clearTimeout(t);
-          resolve();
-        }
-      });
-    });
-    await ch.send({ type: "broadcast", event: "game_signal", payload: signal });
-  } finally {
-    setTimeout(() => void supabase.removeChannel(ch), 600);
+    await channel.send({ type: "broadcast", event: "game_signal", payload: signal });
+  } catch (err) {
+    console.warn("[gamesService] broadcastGameSignal:", err);
   }
 }
 
@@ -170,27 +214,109 @@ export async function fetchGamesSnapshot(): Promise<LocalGamesStore> {
   };
 }
 
-export async function upsertGameRoom(room: GameRoomRow): Promise<GameRoomRow> {
+export async function fetchGameRoomById(roomId: string): Promise<GameRoomRow | null> {
   if (!isSupabaseConfigured) {
-    const store = loadLocalStore();
-    const idx = store.rooms.findIndex((r) => r.id === room.id);
-    if (idx === -1) store.rooms.unshift(room);
-    else store.rooms[idx] = room;
-    // Keep last 80 rooms
-    store.rooms = store.rooms.slice(0, 80);
-    saveLocalStore(store);
-    return room;
+    return loadLocalStore().rooms.find((r) => r.id === roomId) || null;
   }
   const { data, error } = await (supabase as any)
     .from("game_rooms")
-    .upsert(room, { onConflict: "id" })
+    .select("*")
+    .eq("id", roomId)
+    .maybeSingle();
+  if (error) {
+    console.warn("[gamesService] fetchGameRoomById:", error.message);
+    return null;
+  }
+  return (data as GameRoomRow) || null;
+}
+
+export async function fetchGameRoomByCode(roomCode: string): Promise<GameRoomRow | null> {
+  const normalized = roomCode.trim().toUpperCase();
+  if (!normalized) return null;
+  if (!isSupabaseConfigured) {
+    return loadLocalStore().rooms.find((r) => r.room_code.toUpperCase() === normalized) || null;
+  }
+  const { data, error } = await (supabase as any)
+    .from("game_rooms")
+    .select("*")
+    .eq("room_code", normalized)
+    .maybeSingle();
+  if (error) {
+    console.warn("[gamesService] fetchGameRoomByCode:", error.message);
+    return null;
+  }
+  return (data as GameRoomRow) || null;
+}
+
+function sanitizeRoomForDb(room: GameRoomRow): GameRoomRow {
+  return {
+    ...room,
+    conversation_id: isUuid(room.conversation_id) ? room.conversation_id : null,
+  };
+}
+
+export async function createGameRoom(room: GameRoomRow): Promise<{ room: GameRoomRow; persisted: boolean }> {
+  const sanitized = sanitizeRoomForDb(room);
+  if (!isSupabaseConfigured) {
+    const saved = await upsertGameRoomLocal(sanitized);
+    return { room: saved, persisted: true };
+  }
+  const { data, error } = await (supabase as any)
+    .from("game_rooms")
+    .insert(sanitized)
     .select("*")
     .maybeSingle();
   if (error) {
-    console.warn("[gamesService] upsertGameRoom:", error.message);
-    return room;
+    console.warn("[gamesService] createGameRoom:", error.message);
+    return { room: sanitized, persisted: false };
   }
-  return (data as GameRoomRow) || room;
+  return { room: (data as GameRoomRow) || sanitized, persisted: true };
+}
+
+export async function updateGameRoom(room: GameRoomRow): Promise<{ room: GameRoomRow; persisted: boolean }> {
+  const sanitized = sanitizeRoomForDb(room);
+  if (!isSupabaseConfigured) {
+    const saved = await upsertGameRoomLocal(sanitized);
+    return { room: saved, persisted: true };
+  }
+  const { id, created_at: _createdAt, ...patch } = sanitized;
+  const { data, error } = await (supabase as any)
+    .from("game_rooms")
+    .update(patch)
+    .eq("id", id)
+    .select("*")
+    .maybeSingle();
+  if (error) {
+    console.warn("[gamesService] updateGameRoom:", error.message);
+    return { room: sanitized, persisted: false };
+  }
+  if (!data) {
+    // Row may not exist yet if initial insert failed (e.g., transient error or pending migration)
+    return { room: sanitized, persisted: false };
+  }
+  return { room: data as GameRoomRow, persisted: true };
+}
+
+async function upsertGameRoomLocal(room: GameRoomRow): Promise<GameRoomRow> {
+  const store = loadLocalStore();
+  const idx = store.rooms.findIndex((r) => r.id === room.id);
+  if (idx === -1) store.rooms.unshift(room);
+  else store.rooms[idx] = room;
+  // Keep last 80 rooms
+  store.rooms = store.rooms.slice(0, 80);
+  saveLocalStore(store);
+  return room;
+}
+
+export async function upsertGameRoom(room: GameRoomRow): Promise<GameRoomRow> {
+  const sanitized = sanitizeRoomForDb(room);
+  if (!isSupabaseConfigured) {
+    return upsertGameRoomLocal(sanitized);
+  }
+  const res = await updateGameRoom(sanitized);
+  if (res.persisted) return res.room;
+  const created = await createGameRoom(sanitized);
+  return created.room;
 }
 
 export async function saveGameMatch(match: GameMatchRecord): Promise<void> {

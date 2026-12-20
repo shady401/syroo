@@ -18,6 +18,7 @@ import { showAppNotification } from "@/lib/notifications";
 import { useToast } from "@/hooks/use-toast";
 import {
   GAME_MAP,
+  buildRoomFromInvite,
   encodeGameInviteMessage,
   generateRoomCode,
   getDefaultCatalogConfigs,
@@ -27,8 +28,12 @@ import { gameSound } from "@/lib/games/sound";
 import {
   broadcastGameSignal,
   clearGameErrors,
+  createGameRoom,
   deleteDailyChallenge,
+  fetchGameRoomByCode,
+  fetchGameRoomById,
   fetchGamesSnapshot,
+  isUuid,
   logGameError,
   recordPlayerStats,
   saveCatalogConfig,
@@ -37,7 +42,7 @@ import {
   subscribeGameSignals,
   subscribeLocalGamesStore,
   toggleFavoriteGame,
-  upsertGameRoom,
+  updateGameRoom,
 } from "@/lib/games/service";
 import type {
   GameActionPayload,
@@ -78,7 +83,7 @@ interface GamesContextValue {
   openRoom: (roomId: string) => void;
   closeRoomOverlay: () => void;
   createRoom: (params: CreateRoomParams) => Promise<GameRoomRow | null>;
-  joinRoom: (roomId: string, asSpectator?: boolean) => Promise<boolean>;
+  joinRoom: (roomId: string, asSpectator?: boolean, fallbackInvite?: GameInviteMessageMeta) => Promise<boolean>;
   joinRoomByCode: (code: string) => Promise<boolean>;
   leaveRoom: (roomId?: string) => Promise<void>;
   toggleReady: () => Promise<void>;
@@ -125,6 +130,10 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
 
   const strokeSeqRef = useRef(0);
   const recordedMatchIdsRef = useRef<Set<string>>(new Set());
+  const roomsRef = useRef<GameRoomRow[]>([]);
+  useEffect(() => {
+    roomsRef.current = rooms;
+  }, [rooms]);
 
   const activeRoom = useMemo(
     () => (activeRoomId ? rooms.find((r) => r.id === activeRoomId) || null : null),
@@ -175,11 +184,33 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
           copy[idx] = sig.room!;
           return copy;
         });
+      } else if (sig.kind === "room_request" && sig.roomId) {
+        const localRoom = roomsRef.current.find((r) => r.id === sig.roomId);
+        if (localRoom && (localRoom.host_id === userId || localRoom.player_ids.includes(userId))) {
+          void broadcastGameSignal({
+            kind: "room_updated",
+            roomId: localRoom.id,
+            conversationKey: localRoom.conversation_key,
+            gameId: localRoom.game_id,
+            fromUserId: userId,
+            toUserId: sig.fromUserId,
+            room: localRoom,
+            sentAt: new Date().toISOString(),
+          });
+        }
       } else if (sig.kind === "room_closed" && sig.roomId) {
         setRooms((prev) =>
           prev.map((r) => (r.id === sig.roomId ? { ...r, status: "cancelled" } : r))
         );
       } else if (sig.kind === "game_invite" && sig.invite) {
+        const hydrated = sig.room || buildRoomFromInvite(sig.invite, isUuid);
+        setRooms((prev) => {
+          const idx = prev.findIndex((r) => r.id === hydrated.id);
+          if (idx === -1) return [hydrated, ...prev];
+          const copy = prev.slice();
+          copy[idx] = sig.room ? sig.room : copy[idx];
+          return copy;
+        });
         setPendingInvite(sig.invite);
         gameSound.playInvite();
         if (document.visibilityState !== "visible" || !document.hasFocus()) {
@@ -250,14 +281,17 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         return;
       }
       const enc = await encrypt(encoded);
+      const rawConvId =
+        meta.conversationKey === GLOBAL_CONVERSATION_ID
+          ? null
+          : conversationDbId ?? meta.conversationKey;
       await (supabase.from("messages") as any).insert({
         sender_id: profile.id,
         content: enc,
         image_url: null,
         file_type: "game_invite",
         reply_to_id: null,
-        conversation_id:
-          meta.conversationKey === GLOBAL_CONVERSATION_ID ? null : conversationDbId ?? meta.conversationKey,
+        conversation_id: isUuid(rawConvId) ? rawConvId : null,
       });
     },
     [profile]
@@ -300,13 +334,15 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
       const minP = cfg?.min_players ?? def.minPlayers;
       const maxP = Math.max(minP, Math.min(maxPlayers ?? cfg?.max_players ?? def.defaultPlayers, cfg?.max_players ?? def.maxPlayers));
       const nowIso = new Date().toISOString();
+      const rawConvId =
+        conversationKey === GLOBAL_CONVERSATION_ID ? null : conversationDbId ?? conversationKey;
       const room: GameRoomRow = {
         id: crypto.randomUUID(),
         room_code: generateRoomCode(),
         game_id: gameId,
         mode: def.category,
         conversation_key: conversationKey,
-        conversation_id: conversationKey === GLOBAL_CONVERSATION_ID ? null : conversationDbId ?? conversationKey,
+        conversation_id: isUuid(rawConvId) ? rawConvId : null,
         host_id: profile.id,
         status: "lobby",
         min_players: minP,
@@ -318,14 +354,14 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         winner_ids: [],
         scores: { [profile.id]: 0 },
         state: {},
-        settings: {},
+        settings: targetUserId ? { targetUserId } : {},
         created_at: nowIso,
         started_at: null,
         finished_at: null,
         updated_at: nowIso,
       };
 
-      const saved = await upsertGameRoom(room);
+      const { room: saved } = await createGameRoom(room);
       setRooms((prev) => [saved, ...prev.filter((r) => r.id !== saved.id)]);
       setActiveRoomId(saved.id);
       setIsRoomOpen(true);
@@ -364,6 +400,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         gameId,
         fromUserId: profile.id,
         toUserId: targetUserId,
+        room: saved,
         invite,
         sentAt: nowIso,
       });
@@ -375,13 +412,34 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const joinRoom = useCallback(
-    async (roomId: string, asSpectator = false): Promise<boolean> => {
+    async (
+      roomId: string,
+      asSpectator = false,
+      fallbackInvite?: GameInviteMessageMeta
+    ): Promise<boolean> => {
       if (!profile) return false;
-      let target = rooms.find((r) => r.id === roomId) || null;
+      let target = roomsRef.current.find((r) => r.id === roomId) || null;
+      if (!target) {
+        target = await fetchGameRoomById(roomId);
+        if (target) {
+          setRooms((prev) => [target!, ...prev.filter((r) => r.id !== target!.id)]);
+        }
+      }
+      if (!target && fallbackInvite) {
+        target = await fetchGameRoomByCode(fallbackInvite.roomCode);
+        if (target) {
+          setRooms((prev) => [target!, ...prev.filter((r) => r.id !== target!.id)]);
+        }
+      }
       if (!target) {
         const snap = await fetchGamesSnapshot();
         setRooms(snap.rooms);
         target = snap.rooms.find((r) => r.id === roomId) || null;
+      }
+      if (!target && fallbackInvite) {
+        // Hydrate lobby from invite metadata so joins succeed even across transient lag or pending migrations
+        target = buildRoomFromInvite(fallbackInvite, isUuid);
+        setRooms((prev) => [target!, ...prev.filter((r) => r.id !== target!.id)]);
       }
       if (!target || target.status === "cancelled") {
         toast({ title: "Game room is no longer available.", variant: "destructive" });
@@ -412,7 +470,8 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
             updated_at: new Date().toISOString(),
           };
         }
-        await upsertGameRoom(next);
+        const upd = await updateGameRoom(next);
+        if (upd.persisted) next = upd.room;
         setRooms((prev) => [next, ...prev.filter((r) => r.id !== next.id)]);
         void broadcastGameSignal({
           kind: "room_updated",
@@ -425,24 +484,35 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         });
       }
 
+      // Ask host/players for latest live state in case this client hydrated from fallback invite metadata
+      void broadcastGameSignal({
+        kind: "room_request",
+        roomId: next.id,
+        fromUserId: profile.id,
+        sentAt: new Date().toISOString(),
+      });
+
       setActiveRoomId(next.id);
       setIsRoomOpen(true);
       setPendingInvite((prev) => (prev?.roomId === next.id ? null : prev));
       gameSound.playMove();
       return true;
     },
-    [profile, rooms, toast]
+    [profile, toast]
   );
 
   const joinRoomByCode = useCallback(
     async (code: string): Promise<boolean> => {
       const normalized = code.trim().toUpperCase();
       if (!normalized) return false;
-      let match = rooms.find((r) => r.room_code.toUpperCase() === normalized);
+      let match = roomsRef.current.find((r) => r.room_code.toUpperCase() === normalized) || null;
+      if (!match) {
+        match = await fetchGameRoomByCode(normalized);
+      }
       if (!match) {
         const snap = await fetchGamesSnapshot();
         setRooms(snap.rooms);
-        match = snap.rooms.find((r) => r.room_code.toUpperCase() === normalized);
+        match = snap.rooms.find((r) => r.room_code.toUpperCase() === normalized) || null;
       }
       if (!match) {
         toast({ title: `No active room found for code ${normalized}.`, variant: "destructive" });
@@ -450,7 +520,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
       }
       return joinRoom(match.id);
     },
-    [joinRoom, rooms, toast]
+    [joinRoom, toast]
   );
 
   const leaveRoom = useCallback(
@@ -473,7 +543,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
           status: shouldCancel ? "cancelled" : room.status,
           updated_at: new Date().toISOString(),
         };
-        await upsertGameRoom(updated);
+        await updateGameRoom(updated);
         setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
         void broadcastGameSignal({
           kind: "room_updated",
@@ -501,7 +571,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         : [...activeRoom.ready_ids, profile.id],
       updated_at: new Date().toISOString(),
     };
-    await upsertGameRoom(updated);
+    await updateGameRoom(updated);
     setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     void broadcastGameSignal({
       kind: "room_updated",
@@ -539,7 +609,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
       finished_at: null,
       updated_at: nowIso,
     };
-    await upsertGameRoom(updated);
+    await updateGameRoom(updated);
     setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     void broadcastGameSignal({
       kind: "room_updated",
@@ -613,7 +683,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         updated_at: nowIso,
       };
 
-      await upsertGameRoom(updated);
+      await updateGameRoom(updated);
       setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       void broadcastGameSignal({
         kind: "room_updated",
@@ -698,7 +768,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
       finished_at: null,
       updated_at: nowIso,
     };
-    await upsertGameRoom(updated);
+    await updateGameRoom(updated);
     setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     void broadcastGameSignal({
       kind: "room_updated",
@@ -714,7 +784,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
     if (!pendingInvite) return;
     const invite = pendingInvite;
     setPendingInvite(null);
-    await joinRoom(invite.roomId);
+    await joinRoom(invite.roomId, false, invite);
   }, [joinRoom, pendingInvite]);
 
   const declinePendingInvite = useCallback(() => {
@@ -789,7 +859,7 @@ export const GamesProvider = ({ children }: { children: ReactNode }) => {
         finished_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      await upsertGameRoom(updated);
+      await updateGameRoom(updated);
       setRooms((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
       if (profile) {
         void broadcastGameSignal({

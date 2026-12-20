@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { GAME_DEFINITIONS, DUEL_GAMES, PARTY_GAMES, encodeGameInviteMessage, parseGameInviteMessage } from "./catalog.ts";
+import { GAME_DEFINITIONS, DUEL_GAMES, PARTY_GAMES, buildRoomFromInvite, encodeGameInviteMessage, parseGameInviteMessage } from "./catalog.ts";
 import { applyGameAction, initGameState, sanitizeGameStateForViewer } from "./engines/index.ts";
 
 test("catalog contains all 11 1v1 duels and 14 group party games (25 total)", () => {
@@ -102,4 +102,45 @@ test("all 25 games initialize cleanly without throwing", () => {
     const state = initGameState(def.id, players);
     assert.ok(state && typeof state === "object", `${def.id} should return an object state`);
   }
+});
+
+test("buildRoomFromInvite hydrates safe lobby room and sanitizes non-UUID conversation_id", () => {
+  const isUuid = (v: unknown): v is string =>
+    typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+  const dmRoom = buildRoomFromInvite(
+    {
+      roomId: "00000000-0000-4000-8000-000000000099",
+      roomCode: "ZXCV99",
+      gameId: "ttt",
+      gameTitle: "Tic Tac Toe",
+      mode: "duel",
+      hostId: "u1",
+      hostName: "Alex",
+      maxPlayers: 2,
+      conversationKey: "dm:u1:u2",
+      targetUserId: "u2",
+    },
+    isUuid
+  );
+  assert.equal(dmRoom.conversation_id, null);
+  assert.equal(dmRoom.status, "lobby");
+  assert.deepEqual(dmRoom.player_ids, ["u1"]);
+  assert.equal((dmRoom.settings as { targetUserId?: string }).targetUserId, "u2");
+
+  const validConv = "11111111-1111-4111-8111-111111111111";
+  const grpRoom = buildRoomFromInvite(
+    {
+      roomId: "00000000-0000-4000-8000-000000000100",
+      roomCode: "PARTY1",
+      gameId: "live_quiz",
+      gameTitle: "Live Quiz",
+      mode: "party",
+      hostId: "u1",
+      hostName: "Alex",
+      maxPlayers: 6,
+      conversationKey: validConv,
+    },
+    isUuid
+  );
+  assert.equal(grpRoom.conversation_id, validConv);
 });

@@ -1995,6 +1995,19 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
     [userId, rawConversations, handleSelectConversation]
   );
 
+  // Allow deep-linking to a direct chat from Instagram-style profile "Message" buttons
+  useEffect(() => {
+    const dmUserId = new URLSearchParams(location.search).get("dm");
+    if (!dmUserId || dmUserId === userId) return;
+    const target = profilesMap[dmUserId];
+    if (!target) return;
+    void handleStartDirectChat(target);
+    const next = new URLSearchParams(location.search);
+    next.delete("dm");
+    const nextSearch = next.toString();
+    window.history.replaceState({}, "", `${location.pathname}${nextSearch ? `?${nextSearch}` : ""}`);
+  }, [location.pathname, location.search, profilesMap, userId, handleStartDirectChat]);
+
   const handleCreateGroup = useCallback(
     async (name: string, description: string, memberIds: string[]) => {
       if (!isSupabaseConfigured) {

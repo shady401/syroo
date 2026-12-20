@@ -166,6 +166,7 @@ export interface GameInviteMessageMeta {
 
 export type GameSignalKind =
   | "room_updated"
+  | "room_request"
   | "game_invite"
   | "invite_declined"
   | "draw_stroke"

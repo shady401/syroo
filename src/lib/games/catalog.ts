@@ -557,3 +557,55 @@ export function parseGameInviteMessage(content: string | null | undefined) {
     return null;
   }
 }
+
+export function buildRoomFromInvite(
+  meta: {
+    roomId: string;
+    roomCode: string;
+    gameId: GameId;
+    gameTitle: string;
+    mode: "duel" | "party";
+    hostId: string;
+    hostName: string;
+    maxPlayers: number;
+    conversationKey: string;
+    targetUserId?: string;
+  },
+  isUuidFn?: (val: unknown) => val is string
+): import("./types").GameRoomRow {
+  const def = GAME_MAP[meta.gameId];
+  const nowIso = new Date().toISOString();
+  const convId =
+    meta.conversationKey === "global"
+      ? null
+      : isUuidFn
+        ? isUuidFn(meta.conversationKey)
+          ? meta.conversationKey
+          : null
+        : meta.conversationKey;
+  return {
+    id: meta.roomId,
+    room_code: meta.roomCode,
+    game_id: meta.gameId,
+    mode: meta.mode,
+    conversation_key: meta.conversationKey,
+    conversation_id: convId,
+    host_id: meta.hostId,
+    status: "lobby",
+    min_players: def?.minPlayers ?? 2,
+    max_players: Math.max(def?.minPlayers ?? 2, meta.maxPlayers || def?.defaultPlayers || 2),
+    allow_spectators: def?.supportsSpectators ?? true,
+    player_ids: [meta.hostId],
+    spectator_ids: [],
+    ready_ids: [meta.hostId],
+    winner_ids: [],
+    scores: { [meta.hostId]: 0 },
+    state: {},
+    settings: meta.targetUserId ? { targetUserId: meta.targetUserId } : {},
+    created_at: nowIso,
+    started_at: null,
+    finished_at: null,
+    updated_at: nowIso,
+  };
+}
+

@@ -12,6 +12,8 @@ import { GroupCallOverlay } from "@/components/calls/GroupCallOverlay";
 import { GamesProvider } from "@/contexts/GamesContext";
 import { GameRoomOverlay } from "@/components/games/GameRoomOverlay";
 import { GameInviteToast } from "@/components/games/GameInviteToast";
+import { SocialProvider } from "@/contexts/SocialContext";
+import { CreateSocialModal } from "@/components/social/CreateSocialModal";
 import { PWAProvider } from "@/contexts/PWAContext";
 import { OfflineIndicator } from "@/components/pwa/PWAInstallCard";
 import { AuthSkeleton, ChatSkeleton, SettingsSkeleton, AdminSkeleton } from "@/components/ChatSkeleton";
@@ -21,6 +23,7 @@ const Auth = lazy(() => import("./pages/Auth"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Admin = lazy(() => import("./pages/Admin"));
 const Games = lazy(() => import("./pages/Games"));
+const Social = lazy(() => import("./pages/Social"));
 const Download = lazy(() => import("./pages/Download"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
@@ -42,6 +45,8 @@ const AppRoutes = () => (
       <Route path="/download" element={<Download />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/games" element={<Games />} />
+      <Route path="/social" element={<Social />} />
+      <Route path="/profile/:username" element={<Social />} />
       <Route path="/admin" element={<Admin />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
@@ -58,14 +63,17 @@ const App = () => (
           <CallProvider>
             <GroupCallProvider>
               <GamesProvider>
-                <BrowserRouter basename={import.meta.env.BASE_URL}>
-                  <AppRoutes />
-                  <OfflineIndicator />
-                  <CallOverlay />
-                  <GroupCallOverlay />
-                  <GameRoomOverlay />
-                  <GameInviteToast />
-                </BrowserRouter>
+                <SocialProvider>
+                  <BrowserRouter basename={import.meta.env.BASE_URL}>
+                    <AppRoutes />
+                    <OfflineIndicator />
+                    <CallOverlay />
+                    <GroupCallOverlay />
+                    <GameRoomOverlay />
+                    <GameInviteToast />
+                    <CreateSocialModal />
+                  </BrowserRouter>
+                </SocialProvider>
               </GamesProvider>
             </GroupCallProvider>
           </CallProvider>

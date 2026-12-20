@@ -14,6 +14,7 @@ import {
   Bell,
   X,
   Gamepad2,
+  Compass,
 } from "lucide-react";
 import { UserAvatar } from "./UserAvatar";
 import type { ConversationFilter, ConversationItem, UserProfile } from "./types";
@@ -188,6 +189,16 @@ export const ChatSidebar = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            data-testid="sidebar-social-btn"
+            onClick={() => navigate("/social")}
+            title="Social Feed"
+            aria-label="Open Social Feed"
+            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <Compass className="w-[16px] h-[16px]" />
+          </button>
           <button
             type="button"
             data-testid="sidebar-games-btn"
@@ -620,12 +631,12 @@ export const ChatSidebar = ({
       {/* Mobile Bottom Navigation Bar (56px height) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-[#050505]/95 backdrop-blur-md border-t border-white/10 flex items-center justify-around px-2 z-30"
+        className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-[#050505]/95 backdrop-blur-md border-t border-white/10 flex items-center justify-around px-1 z-30"
       >
         <button
           type="button"
           onClick={() => onMobileTabChange("chats")}
-          className={`flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg transition-colors ${
             mobileTab === "chats" ? "text-white" : "text-white/45"
           }`}
         >
@@ -637,34 +648,43 @@ export const ChatSidebar = ({
               </span>
             )}
           </div>
-          <span className="text-[10px] font-medium">Chats</span>
+          <span className="text-[10px] font-medium truncate">Chats</span>
         </button>
 
         <button
           type="button"
           onClick={() => onMobileTabChange("people")}
-          className={`flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg transition-colors ${
             mobileTab === "people" ? "text-white" : "text-white/45"
           }`}
         >
           <Users className="w-5 h-5" />
-          <span className="text-[10px] font-medium">People</span>
+          <span className="text-[10px] font-medium truncate">People</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/social")}
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg text-white/55 hover:text-white transition-colors"
+        >
+          <Compass className="w-5 h-5" />
+          <span className="text-[10px] font-medium truncate">Feed</span>
         </button>
 
         <button
           type="button"
           onClick={() => navigate("/games")}
-          className="flex flex-col items-center justify-center gap-0.5 min-w-[54px] h-11 rounded-lg text-white/55 hover:text-white transition-colors"
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg text-white/55 hover:text-white transition-colors"
         >
           <Gamepad2 className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Games</span>
+          <span className="text-[10px] font-medium truncate">Games</span>
         </button>
 
         {currentUser.is_admin && (
           <button
             type="button"
             onClick={() => navigate("/admin")}
-            className="relative flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/55 hover:text-white transition-colors"
+            className="relative flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg text-white/55 hover:text-white transition-colors"
           >
             <div className="relative">
               <Shield className="w-5 h-5" />
@@ -674,17 +694,17 @@ export const ChatSidebar = ({
                 </span>
               )}
             </div>
-            <span className="text-[10px] font-medium">Admin</span>
+            <span className="text-[10px] font-medium truncate">Admin</span>
           </button>
         )}
 
         <button
           type="button"
           onClick={() => navigate("/settings")}
-          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/55 hover:text-white transition-colors"
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg text-white/55 hover:text-white transition-colors"
         >
           <Settings className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Settings</span>
+          <span className="text-[10px] font-medium truncate">Settings</span>
         </button>
       </nav>
     </aside>
