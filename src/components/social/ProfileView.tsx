@@ -191,7 +191,7 @@ export function ProfileView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate(`/?dm=${targetProfile.id}`)}
+                  onClick={() => navigate(`/chats?dm=${targetProfile.id}`)}
                   className="h-9 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white transition-colors"
                 >
                   Message

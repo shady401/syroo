@@ -464,7 +464,7 @@ const Settings = () => {
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
-              onClick={() => navigate("/")}
+              onClick={() => navigate("/chats")}
               aria-label="Back to Chat"
               className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
@@ -998,7 +998,7 @@ const Settings = () => {
       >
         <button
           type="button"
-          onClick={() => navigate("/")}
+          onClick={() => navigate("/chats")}
           className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
         >
           <MessageSquare className="w-5 h-5" />
@@ -1007,7 +1007,7 @@ const Settings = () => {
 
         <button
           type="button"
-          onClick={() => navigate("/?tab=people")}
+          onClick={() => navigate("/chats?tab=people")}
           className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
         >
           <Users className="w-5 h-5" />

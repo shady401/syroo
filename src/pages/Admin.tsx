@@ -415,7 +415,7 @@ const Admin = () => {
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => navigate("/")}
+            onClick={() => navigate("/chats")}
             className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center gap-1.5 transition-colors shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />

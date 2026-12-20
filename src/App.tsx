@@ -40,13 +40,14 @@ const RouteSuspenseFallback = () => {
 const AppRoutes = () => (
   <Suspense fallback={<RouteSuspenseFallback />}>
     <Routes>
-      <Route path="/" element={<Index />} />
+      <Route path="/" element={<Social />} />
+      <Route path="/chats" element={<Index />} />
+      <Route path="/social" element={<Social />} />
+      <Route path="/profile/:username" element={<Social />} />
       <Route path="/auth" element={<Auth />} />
       <Route path="/download" element={<Download />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/games" element={<Games />} />
-      <Route path="/social" element={<Social />} />
-      <Route path="/profile/:username" element={<Social />} />
       <Route path="/admin" element={<Admin />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

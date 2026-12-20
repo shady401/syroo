@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft,
   Clapperboard,
   Compass,
+  Gamepad2,
   Heart,
   Home,
   MessageSquare,
   PlusSquare,
+  Settings,
+  Shield,
   User,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -25,12 +27,14 @@ import { ActivityView } from "@/components/social/ActivityView";
 import { ProfileView } from "@/components/social/ProfileView";
 import { SocialAvatar } from "@/components/social/SocialAvatar";
 import { ChatSkeleton } from "@/components/ChatSkeleton";
+import BannedPage from "@/components/BannedPage";
+import PendingApprovalPage from "@/components/PendingApprovalPage";
 
 export default function Social() {
   const navigate = useNavigate();
   const { username: paramUsername } = useParams<{ username?: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { user, profile, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading, isBanned, banInfo, handleLogout, refreshProfile } = useAuth();
   const {
     posts,
     storyGroups,
@@ -90,7 +94,31 @@ export default function Social() {
 
   if (authLoading) return <ChatSkeleton />;
   if (!user || !profile) return <Navigate to="/auth" replace />;
-  if (!isApprovedProfile(profile)) return <Navigate to="/" replace />;
+  if (isBanned) {
+    return (
+      <BannedPage
+        userDisplayName={`${profile.full_name} (@${profile.username})`}
+        reason={banInfo.reason}
+        bannedBy={banInfo.banned_by}
+        onLogout={handleLogout}
+      />
+    );
+  }
+  if (!isApprovedProfile(profile)) {
+    return (
+      <PendingApprovalPage
+        profile={profile}
+        onRefresh={refreshProfile}
+        onLogout={handleLogout}
+      />
+    );
+  }
+  if (searchParams.get("dm")) {
+    return <Navigate to={`/chats?dm=${encodeURIComponent(searchParams.get("dm")!)}`} replace />;
+  }
+  if (searchParams.get("tab") === "people") {
+    return <Navigate to="/chats?tab=people" replace />;
+  }
 
   const goTab = (tab: SocialTab) => {
     if (paramUsername) {
@@ -133,7 +161,7 @@ export default function Social() {
 
   const handleNavClick = (id: SocialTab | "create" | "chats") => {
     if (id === "create") openComposer(activeTab === "reels" ? "reel" : "post");
-    else if (id === "chats") navigate("/");
+    else if (id === "chats") navigate("/chats");
     else goTab(id);
   };
 
@@ -182,30 +210,52 @@ export default function Social() {
           </nav>
         </div>
 
-        <button
-          type="button"
-          onClick={() => navigate("/")}
-          className="flex items-center gap-3 px-3 h-11 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
-        >
-          <MessageSquare className="w-5 h-5" />
-          <span>Back to Chats</span>
-        </button>
+        <div className="flex flex-col gap-1 border-t border-white/[0.08] pt-3">
+          <button
+            type="button"
+            data-testid="social-messages-btn"
+            onClick={() => navigate("/chats")}
+            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/75 hover:text-white hover:bg-white/[0.06] transition-colors"
+          >
+            <MessageSquare className="w-[19px] h-[19px]" />
+            <span>Messages</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/games")}
+            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
+          >
+            <Gamepad2 className="w-[19px] h-[19px]" />
+            <span>Games</span>
+          </button>
+          {profile.is_admin && (
+            <button
+              type="button"
+              onClick={() => navigate("/admin")}
+              className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
+            >
+              <Shield className="w-[19px] h-[19px]" />
+              <span>Admin</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate("/settings")}
+            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
+          >
+            <Settings className="w-[19px] h-[19px]" />
+            <span>Settings</span>
+          </button>
+        </div>
       </aside>
 
       {/* Mobile Top Header */}
       <header className="md:hidden sticky top-0 z-30 h-12 bg-[#050505]/95 backdrop-blur-md border-b border-white/[0.08] px-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            aria-label="Back to chats"
-            className="h-9 w-9 -ml-1 rounded-lg flex items-center justify-center text-white/75 hover:text-white"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
+          <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md" />
           <span className="font-syne text-base font-bold text-white tracking-tight">
             {activeTab === "feed"
-              ? "Feed"
+              ? "Syroo"
               : activeTab === "explore"
               ? "Explore"
               : activeTab === "reels"
@@ -216,14 +266,14 @@ export default function Social() {
           </span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
-            onClick={() => openComposer(activeTab === "reels" ? "reel" : "post")}
-            aria-label="Create post"
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-white/85 hover:bg-white/10"
+            onClick={() => navigate("/games")}
+            aria-label="Games Hub"
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-white/80 hover:bg-white/10"
           >
-            <PlusSquare className="w-5 h-5" />
+            <Gamepad2 className="w-5 h-5" />
           </button>
           <button
             type="button"
@@ -235,6 +285,14 @@ export default function Social() {
             {unreadNotifCount > 0 && (
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500" />
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/chats")}
+            aria-label="Messages"
+            className="h-9 w-9 rounded-lg flex items-center justify-center text-white/90 hover:bg-white/10"
+          >
+            <MessageSquare className="w-5 h-5" />
           </button>
         </div>
       </header>
