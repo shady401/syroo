@@ -15,8 +15,15 @@ import {
   X,
   Gamepad2,
   Compass,
+  Clapperboard,
+  Heart,
+  Plus,
+  PlusSquare,
 } from "lucide-react";
 import { UserAvatar } from "./UserAvatar";
+import { SocialAvatar } from "@/components/social/SocialAvatar";
+import { StoryViewerModal } from "@/components/social/StoryViewerModal";
+import { useSocial } from "@/contexts/SocialContext";
 import type { ConversationFilter, ConversationItem, UserProfile } from "./types";
 import { filterAndSortConversations, GLOBAL_CONVERSATION_ID } from "@/lib/chatLogic";
 import {
@@ -92,6 +99,15 @@ export const ChatSidebar = ({
   onLogout,
 }: ChatSidebarProps) => {
   const navigate = useNavigate();
+  const {
+    storyGroups,
+    profilesById,
+    unreadNotifCount,
+    openComposer,
+  } = useSocial();
+  const [storyAuthorId, setStoryAuthorId] = useState<string | null>(null);
+  const myStoryGroup = storyGroups.find((g) => g.author_id === currentUser.id);
+  const otherStoryGroups = storyGroups.filter((g) => g.author_id !== currentUser.id);
   const [notifPerm, setNotifPerm] = useState<NotificationPermissionState>(() =>
     getNotificationPermission()
   );
@@ -191,16 +207,6 @@ export const ChatSidebar = ({
         <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            data-testid="sidebar-social-btn"
-            onClick={() => navigate("/social")}
-            title="Social Feed"
-            aria-label="Open Social Feed"
-            className="h-8 w-8 rounded-lg flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            <Compass className="w-[16px] h-[16px]" />
-          </button>
-          <button
-            type="button"
             data-testid="sidebar-games-btn"
             onClick={() => navigate("/games")}
             title="Games Hub"
@@ -271,8 +277,123 @@ export const ChatSidebar = ({
         </div>
       </div>
 
+      {/* Prominent Social Navigation + Live Stories Bar (Instagram-style right inside Syroo) */}
+      <div className="px-3 pt-2.5 pb-2 border-b border-white/[0.08] shrink-0 space-y-2.5 bg-[#07070a]">
+        <div className="grid grid-cols-5 gap-1">
+          <button
+            type="button"
+            data-testid="sidebar-feed-pill"
+            onClick={() => navigate("/social")}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/85 hover:text-white transition-colors min-w-0"
+          >
+            <Compass className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-medium truncate">Feed</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/social?tab=reels")}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/85 hover:text-white transition-colors min-w-0"
+          >
+            <Clapperboard className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-medium truncate">Reels</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/social?tab=explore")}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/85 hover:text-white transition-colors min-w-0"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-medium truncate">Explore</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/social?tab=activity")}
+            className="relative flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] text-white/85 hover:text-white transition-colors min-w-0"
+          >
+            <div className="relative">
+              <Heart className="w-4 h-4 shrink-0" />
+              {unreadNotifCount > 0 && (
+                <span className="absolute -top-1 -right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                  {unreadNotifCount > 9 ? "9+" : unreadNotifCount}
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-medium truncate">Activity</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openComposer("post")}
+            className="flex flex-col items-center justify-center gap-0.5 py-1.5 rounded-lg bg-white text-black hover:bg-zinc-200 transition-colors min-w-0"
+          >
+            <PlusSquare className="w-4 h-4 shrink-0" />
+            <span className="text-[10px] font-semibold truncate">Post</span>
+          </button>
+        </div>
+
+        {/* Compact Stories Row */}
+        <div
+          aria-label="Stories"
+          className="flex items-center gap-3 overflow-x-auto pb-0.5 scrollbar-none"
+        >
+          <div className="flex flex-col items-center gap-1 shrink-0 w-12">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
+                  myStoryGroup ? setStoryAuthorId(currentUser.id) : openComposer("story")
+                }
+                aria-label={myStoryGroup ? "View your story" : "Add your story"}
+                className="rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
+              >
+                <SocialAvatar
+                  profile={currentUser}
+                  size="md"
+                  storyState={myStoryGroup ? (myStoryGroup.hasUnseen ? "unseen" : "seen") : "none"}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={() => openComposer("story")}
+                aria-label="Create new story"
+                className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white text-black border border-[#07070a] flex items-center justify-center hover:bg-zinc-200"
+              >
+                <Plus className="w-2.5 h-2.5 stroke-[3]" />
+              </button>
+            </div>
+            <span className="text-[9.5px] text-white/65 truncate max-w-full">Story</span>
+          </div>
+
+          {otherStoryGroups.map((group) => {
+            const author = profilesById[group.author_id];
+            if (!author) return null;
+            return (
+              <button
+                key={group.author_id}
+                type="button"
+                onClick={() => setStoryAuthorId(group.author_id)}
+                aria-label={`View ${author.username}'s story`}
+                className="flex flex-col items-center gap-1 shrink-0 w-12 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 rounded-lg"
+              >
+                <SocialAvatar
+                  profile={author}
+                  size="md"
+                  storyState={group.hasUnseen ? "unseen" : "seen"}
+                />
+                <span
+                  className={`text-[9.5px] truncate max-w-full ${
+                    group.hasUnseen ? "text-white font-medium" : "text-white/45"
+                  }`}
+                >
+                  {author.username.split("_")[0]}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Search + Segmented Filter */}
-      <div className="px-3 pt-3 pb-2.5 space-y-2.5 border-b border-white/[0.07] shrink-0">
+      <div className="px-3 pt-2.5 pb-2 space-y-2 border-b border-white/[0.07] shrink-0">
         <div className="relative">
           <Search className="w-4 h-4 text-white/40 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -707,6 +828,15 @@ export const ChatSidebar = ({
           <span className="text-[10px] font-medium truncate">Settings</span>
         </button>
       </nav>
+
+      {storyAuthorId && storyGroups.length > 0 && (
+        <StoryViewerModal
+          groups={storyGroups}
+          initialAuthorId={storyAuthorId}
+          onClose={() => setStoryAuthorId(null)}
+          onOpenProfile={(uname) => navigate(`/profile/${encodeURIComponent(uname)}`)}
+        />
+      )}
     </aside>
   );
 };
