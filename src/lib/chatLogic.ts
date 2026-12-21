@@ -13,19 +13,34 @@ export function buildDmKey(userIdA: string, userIdB: string): string | null {
   return a < b ? `${a}:${b}` : `${b}:${a}`;
 }
 
+export function isModeratorProfile(profile: UserProfile | null | undefined): boolean {
+  return Boolean(profile?.is_moderator && !profile?.is_admin);
+}
+
+export function isStaffProfile(profile: UserProfile | null | undefined): boolean {
+  return Boolean(profile?.is_admin || profile?.is_moderator);
+}
+
+export function getProfileRoleLabel(profile: UserProfile | null | undefined): string {
+  if (!profile) return "Member";
+  if (profile.is_admin) return "Founder (Admin)";
+  if (profile.is_moderator) return "Moderator";
+  return "Member";
+}
+
 export function isApprovedProfile(profile: UserProfile | null | undefined): boolean {
   if (!profile) return false;
-  if (profile.is_admin) return true;
+  if (profile.is_admin || profile.is_moderator) return true;
   return (profile.approval_status ?? "approved") === "approved";
 }
 
 export function isPendingProfile(profile: UserProfile | null | undefined): boolean {
-  if (!profile || profile.is_admin) return false;
+  if (!profile || profile.is_admin || profile.is_moderator) return false;
   return profile.approval_status === "pending";
 }
 
 export function isRejectedProfile(profile: UserProfile | null | undefined): boolean {
-  if (!profile || profile.is_admin) return false;
+  if (!profile || profile.is_admin || profile.is_moderator) return false;
   return profile.approval_status === "rejected";
 }
 

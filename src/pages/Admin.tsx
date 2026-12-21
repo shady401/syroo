@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Shield,
+  ShieldCheck,
   UserCheck,
   Users,
   Database,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   LogOut,
   Clock,
+  Clapperboard,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
@@ -28,26 +30,63 @@ import { UserAvatar } from "@/components/chat/UserAvatar";
 import { StorageIndicator } from "@/components/chat/MediaComponents";
 import { AppShell } from "@/components/layout/AppShell";
 import type { ApprovalStatus, UserProfile } from "@/components/chat/types";
-import { isApprovedProfile, isPendingProfile, isRejectedProfile } from "@/lib/chatLogic";
+import {
+  isApprovedProfile,
+  isModeratorProfile,
+  isPendingProfile,
+  isRejectedProfile,
+  isStaffProfile,
+} from "@/lib/chatLogic";
 import {
   loadDemoStore,
   saveDemoStore,
   subscribeDemoStore,
   demoSetApprovalStatus,
+  demoSetModeratorStatus,
 } from "@/lib/demoStore";
 import { toast } from "@/hooks/use-toast";
 import { AdminGamesPanel } from "@/components/games/AdminGamesPanel";
+import { InstagramFeedAdminPanel } from "@/components/admin/InstagramFeedAdminPanel";
 
-type AdminSection = "approvals" | "members" | "games" | "storage";
+type AdminSection = "approvals" | "members" | "instagram" | "games" | "storage";
 type ApprovalFilter = "pending" | "approved" | "rejected" | "all";
 
 const Admin = () => {
   const { profile, loading, handleLogout } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isAdmin = Boolean(profile?.is_admin);
+  const isStaff = isStaffProfile(profile);
+  const isModViewer = isModeratorProfile(profile);
 
-  const [activeSection, setActiveSection] = useState<AdminSection>("approvals");
+  const sectionParam = searchParams.get("section") as AdminSection | null;
+  const resolveInitialSection = (): AdminSection => {
+    if (sectionParam === "approvals" || sectionParam === "members" || sectionParam === "instagram") {
+      return sectionParam;
+    }
+    if ((sectionParam === "games" || sectionParam === "storage") && isAdmin) {
+      return sectionParam;
+    }
+    return "approvals";
+  };
+
+  const [activeSection, setActiveSection] = useState<AdminSection>(resolveInitialSection);
   const [approvalFilter, setApprovalFilter] = useState<ApprovalFilter>("pending");
   const [searchQuery, setSearchQuery] = useState("");
+
+  useEffect(() => {
+    if (!sectionParam) return;
+    if (sectionParam === "approvals" || sectionParam === "members" || sectionParam === "instagram") {
+      setActiveSection(sectionParam);
+    } else if ((sectionParam === "games" || sectionParam === "storage") && isAdmin) {
+      setActiveSection(sectionParam);
+    }
+  }, [sectionParam, isAdmin]);
+
+  const selectSection = (section: AdminSection) => {
+    setActiveSection(section);
+    setSearchParams({ section }, { replace: true });
+  };
 
   const [profiles, setProfiles] = useState<UserProfile[]>([]);
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
@@ -118,7 +157,7 @@ const Admin = () => {
   }, [profile?.id]);
 
   useEffect(() => {
-    if (!profile?.is_admin) return;
+    if (!isStaff) return;
     void loadData();
 
     if (!isSupabaseConfigured) {
@@ -146,7 +185,7 @@ const Admin = () => {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [profile?.is_admin, loadData]);
+  }, [isStaff, loadData]);
 
   const pendingAccounts = useMemo(
     () => profiles.filter((p) => isPendingProfile(p)),
@@ -167,10 +206,10 @@ const Admin = () => {
       approvalFilter === "pending"
         ? pendingAccounts
         : approvalFilter === "approved"
-        ? approvedAccounts.filter((p) => !p.is_admin)
+        ? approvedAccounts.filter((p) => !p.is_admin && !p.is_moderator)
         : approvalFilter === "rejected"
         ? rejectedAccounts
-        : profiles.filter((p) => !p.is_admin);
+        : profiles.filter((p) => !p.is_admin && !p.is_moderator);
     if (!q) return base;
     return base.filter(
       (p) =>
@@ -192,6 +231,9 @@ const Admin = () => {
       : approvedAccounts;
     return [...matched].sort((a, b) => {
       if (a.is_admin !== b.is_admin) return a.is_admin ? -1 : 1;
+      const aMod = Boolean(a.is_moderator);
+      const bMod = Boolean(b.is_moderator);
+      if (aMod !== bMod) return aMod ? -1 : 1;
       const aOnline = onlineUserIds.has(a.id) ? 1 : 0;
       const bOnline = onlineUserIds.has(b.id) ? 1 : 0;
       if (aOnline !== bOnline) return bOnline - aOnline;
@@ -233,8 +275,48 @@ const Admin = () => {
     }
   };
 
+  const handleToggleModerator = async (target: UserProfile) => {
+    if (!isAdmin || target.is_admin) return;
+    const next = !target.is_moderator;
+    setBusyId(target.id);
+    try {
+      if (!isSupabaseConfigured) {
+        demoSetModeratorStatus(target.id, next);
+        void loadData();
+        toast({
+          title: next ? `Promoted @${target.username}` : `Removed moderator role`,
+          description: next
+            ? `@${target.username} can now manage approvals, members, and the Instagram Reels feed.`
+            : `@${target.username} is now a regular member.`,
+        });
+        return;
+      }
+
+      const { error } = await (supabase.from("profiles") as any)
+        .update({ is_moderator: next, updated_at: new Date().toISOString() })
+        .eq("id", target.id);
+
+      if (error) {
+        toast({ title: "Role update failed", description: error.message, variant: "destructive" });
+        return;
+      }
+
+      setProfiles((prev) =>
+        prev.map((p) => (p.id === target.id ? { ...p, is_moderator: next } : p))
+      );
+      toast({
+        title: next ? `Promoted @${target.username}` : `Removed moderator role`,
+        description: next
+          ? `@${target.username} is now a Moderator.`
+          : `@${target.username} is now a regular member.`,
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleToggleMute = async (target: UserProfile) => {
-    if (!profile || target.is_admin) return;
+    if (!profile || target.is_admin || (isModViewer && target.is_moderator)) return;
     const key = target.username.toLowerCase();
     const shouldMute = !mutedUsers.has(key);
     setBusyId(target.id);
@@ -279,7 +361,7 @@ const Admin = () => {
   };
 
   const handleToggleBan = async (target: UserProfile) => {
-    if (!profile || target.is_admin) return;
+    if (!profile || target.is_admin || (isModViewer && target.is_moderator)) return;
     const key = target.username.toLowerCase();
     const shouldBan = !bannedUsers.has(key);
     setBusyId(target.id);
@@ -288,7 +370,10 @@ const Admin = () => {
       if (!isSupabaseConfigured) {
         const store = loadDemoStore();
         if (shouldBan) {
-          store.bannedUsers[key] = { reason: "Banned by admin", banned_by: profile.username };
+          store.bannedUsers[key] = {
+            reason: isAdmin ? "Banned by admin" : "Banned by moderator",
+            banned_by: profile.username,
+          };
         } else {
           delete store.bannedUsers[key];
         }
@@ -304,7 +389,7 @@ const Admin = () => {
             banned_by: profile.username.toLowerCase(),
             banned_user: key,
             is_banned: true,
-            reason: "Banned by admin",
+            reason: isAdmin ? "Banned by admin" : "Banned by moderator",
             banned_at: new Date().toISOString(),
             unbanned_at: null,
           },
@@ -382,13 +467,18 @@ const Admin = () => {
 
   if (loading) return <AdminSkeleton />;
   if (!profile) return <Navigate to="/auth" replace />;
-  if (!profile.is_admin) return <Navigate to="/" replace />;
+  if (!isStaff) return <Navigate to="/" replace />;
 
   const navItems: Array<{ id: AdminSection; label: string; icon: typeof UserCheck; count?: number }> = [
     { id: "approvals", label: "Approvals", icon: UserCheck, count: pendingAccounts.length },
     { id: "members", label: "Members", icon: Users, count: approvedAccounts.length },
-    { id: "games", label: "Games Hub", icon: Gamepad2 },
-    { id: "storage", label: "Chat & Storage", icon: Database },
+    { id: "instagram", label: "Instagram Reels", icon: Clapperboard },
+    ...(isAdmin
+      ? [
+          { id: "games" as const, label: "Games Hub", icon: Gamepad2 },
+          { id: "storage" as const, label: "Chat & Storage", icon: Database },
+        ]
+      : []),
   ];
 
   const cleanupItems: Array<{
@@ -414,7 +504,7 @@ const Admin = () => {
       <header className="sticky top-0 z-30 h-14 bg-[#050505]/95 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-syne text-base font-bold tracking-tight text-white truncate">
-            Admin Console
+            {isAdmin ? "Admin Console" : "Moderator Console"}
           </span>
         </div>
 
@@ -440,19 +530,19 @@ const Admin = () => {
 
       {/* Mobile Navigation Tabs */}
       <div className="md:hidden sticky top-14 z-20 bg-[#050505] border-b border-white/10 px-3 py-2">
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10 overflow-x-auto scrollbar-none">
           {navItems.map((item) => {
             const active = activeSection === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveSection(item.id)}
-                className={`h-9 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                onClick={() => selectSection(item.id)}
+                className={`h-9 px-3 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 flex-1 ${
                   active ? "bg-white text-black font-semibold" : "text-white/60 hover:text-white"
                 }`}
               >
-                <span className="truncate">{item.label}</span>
+                <span>{item.id === "instagram" ? "IG Reels" : item.id === "storage" ? "Storage" : item.id === "games" ? "Games" : item.label}</span>
                 {item.id === "approvals" && (item.count ?? 0) > 0 && (
                   <span
                     className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
@@ -483,7 +573,7 @@ const Admin = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveSection(item.id)}
+                onClick={() => selectSection(item.id)}
                 className={`w-full h-10 px-3 rounded-xl flex items-center justify-between text-sm font-medium transition-colors ${
                   active
                     ? "bg-white text-black font-semibold"
@@ -564,11 +654,14 @@ const Admin = () => {
                 </div>
 
                 {/* Filter Segmented Bar */}
-                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-white/10 w-fit">
+                <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0a0a0a] border border-white/10 max-w-full w-fit overflow-x-auto scrollbar-none">
                   {(
                     [
                       { id: "pending", label: `Pending (${pendingAccounts.length})` },
-                      { id: "approved", label: `Approved (${Math.max(0, approvedAccounts.length - 1)})` },
+                      {
+                        id: "approved",
+                        label: `Approved (${approvedAccounts.filter((p) => !p.is_admin && !p.is_moderator).length})`,
+                      },
                       { id: "rejected", label: `Rejected (${rejectedAccounts.length})` },
                       { id: "all", label: "All" },
                     ] as const
@@ -729,7 +822,7 @@ const Admin = () => {
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-white truncate">
                               {member.full_name}
-                              {member.is_admin ? " · Admin" : ""}
+                              {member.is_admin ? " · Admin" : member.is_moderator ? " · Mod" : ""}
                             </p>
                             <p className="text-xs text-white/45 truncate mt-0.5">
                               @{member.username} · {online ? "Online now" : lastSeen ? `Last active ${format(new Date(lastSeen), "MMM d, h:mm a")}` : "Offline"}
@@ -739,8 +832,27 @@ const Admin = () => {
                           </div>
                         </div>
 
-                        {!member.is_admin ? (
-                          <div className="flex items-center gap-2 shrink-0">
+                        {member.is_admin ? (
+                          <span className="text-xs text-white/40 shrink-0">Founder account</span>
+                        ) : isModViewer && member.is_moderator ? (
+                          <span className="text-xs text-white/40 shrink-0">Moderator account</span>
+                        ) : (
+                          <div className="flex items-center gap-2 flex-wrap shrink-0">
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleToggleModerator(member)}
+                                className={`h-9 px-3 rounded-xl border text-xs font-medium flex items-center gap-1.5 disabled:opacity-50 transition-colors ${
+                                  member.is_moderator
+                                    ? "bg-white text-black border-white hover:bg-white/90"
+                                    : "bg-white/[0.06] hover:bg-white/[0.12] border-white/10 text-white"
+                                }`}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>{member.is_moderator ? "Remove Mod" : "Make Mod"}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={isBusy}
@@ -764,8 +876,6 @@ const Admin = () => {
                               <span>{isBanned ? "Unban" : "Ban"}</span>
                             </button>
                           </div>
-                        ) : (
-                          <span className="text-xs text-white/40 shrink-0">Founder account</span>
                         )}
                       </div>
                     );
@@ -774,11 +884,16 @@ const Admin = () => {
               </section>
             )}
 
-            {/* SECTION: Games Hub Management */}
-            {activeSection === "games" && <AdminGamesPanel />}
+            {/* SECTION: Instagram Reels Feed */}
+            {activeSection === "instagram" && (
+              <InstagramFeedAdminPanel currentUserId={profile.id} />
+            )}
 
-            {/* SECTION 3: Chat & Storage Cleanup */}
-            {activeSection === "storage" && (
+            {/* SECTION: Games Hub Management (Admin only) */}
+            {isAdmin && activeSection === "games" && <AdminGamesPanel />}
+
+            {/* SECTION 3: Chat & Storage Cleanup (Admin only) */}
+            {isAdmin && activeSection === "storage" && (
               <section className="space-y-5">
                 <div>
                   <h1 className="font-syne text-xl font-bold text-white">Chat & Storage</h1>

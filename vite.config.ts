@@ -178,6 +178,7 @@ export default defineConfig(({ mode }) => {
       makeApiGetMiddleware("/api/pinterest-preview", path.resolve(import.meta.dirname, "api/pinterest-preview.ts")),
       makeApiGetMiddleware("/api/ping", path.resolve(import.meta.dirname, "api/ping.ts")),
       makeApiGetMiddleware("/api/giphy", path.resolve(import.meta.dirname, "api/giphy.ts")),
+      makeApiGetMiddleware("/api/instagram-reels", path.resolve(import.meta.dirname, "api/instagram-reels.ts")),
     ],
   resolve: {
     alias: {

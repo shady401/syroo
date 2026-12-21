@@ -8,7 +8,7 @@ import { UserAvatar } from "@/components/chat/UserAvatar";
 import BannedPage from "@/components/BannedPage";
 import PendingApprovalPage from "@/components/PendingApprovalPage";
 import { SettingsSkeleton } from "@/components/ChatSkeleton";
-import { isApprovedProfile } from "@/lib/chatLogic";
+import { getProfileRoleLabel, isApprovedProfile } from "@/lib/chatLogic";
 import { PWAInstallCard } from "@/components/pwa/PWAInstallCard";
 import { NotificationSettingsCard } from "@/components/notifications/NotificationSettingsCard";
 import { AppShell } from "@/components/layout/AppShell";
@@ -463,14 +463,14 @@ const Settings = () => {
           </span>
 
           <div className="flex items-center gap-2 shrink-0">
-            {profile.is_admin && (
+            {(profile.is_admin || profile.is_moderator) && (
               <button
                 type="button"
                 onClick={() => navigate("/admin")}
                 className="md:hidden inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>Admin</span>
+                <span>{profile.is_admin ? "Admin" : "Mod"}</span>
               </button>
             )}
             <button
@@ -525,7 +525,7 @@ const Settings = () => {
                 <p className="text-xs text-neutral-400 truncate mt-0.5">
                   @{profile.username}
                   <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                  <span>{profile.is_admin ? "Admin" : "Member"}</span>
+                  <span>{profile.is_admin ? "Admin" : profile.is_moderator ? "Mod" : "Member"}</span>
                 </p>
               </div>
             </div>
@@ -550,7 +550,7 @@ const Settings = () => {
           </div>
 
           <div className="pt-4 border-t border-white/10 text-xs text-neutral-500 space-y-1">
-            <p>Role: {profile.is_admin ? "Founder (Admin)" : "Member"}</p>
+            <p>Role: {getProfileRoleLabel(profile)}</p>
           </div>
         </aside>
 
@@ -619,7 +619,7 @@ const Settings = () => {
                   <p className="text-xs text-neutral-400 mt-0.5">
                     @{profile.username}
                     <span className="mx-1.5 text-neutral-600" aria-hidden="true">·</span>
-                    <span>{profile.is_admin ? "Founder (Admin)" : "Member"}</span>
+                    <span>{getProfileRoleLabel(profile)}</span>
                   </p>
                   <div className="flex items-center gap-2.5 mt-3.5 flex-wrap">
                     <button
@@ -971,7 +971,7 @@ const Settings = () => {
               <div>
                 <h2 className="text-sm font-semibold text-white">Session</h2>
                 <p className="text-xs text-neutral-400 mt-0.5">
-                  Signed in as {profile.email} · {profile.is_admin ? "Founder (Admin)" : "Member"}
+                  Signed in as {profile.email} · {getProfileRoleLabel(profile)}
                 </p>
               </div>
               <button

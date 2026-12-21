@@ -72,8 +72,15 @@ export function AppShell({
       badge: unreadNotifCount,
     },
     { id: "profile", label: "Profile", icon: User, to: "/social?tab=profile" },
-    ...(profile?.is_admin
-      ? [{ id: "admin" as const, label: "Admin", icon: Shield, to: "/admin" }]
+    ...(profile?.is_admin || profile?.is_moderator
+      ? [
+          {
+            id: "admin" as const,
+            label: profile.is_admin ? "Admin" : "Mod",
+            icon: Shield,
+            to: "/admin",
+          },
+        ]
       : []),
     { id: "settings", label: "Settings", icon: Settings, to: "/settings" },
   ];

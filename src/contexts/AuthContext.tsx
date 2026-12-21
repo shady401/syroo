@@ -110,6 +110,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         prev.email === found.email &&
         prev.avatar_url === found.avatar_url &&
         prev.is_admin === found.is_admin &&
+        prev.is_moderator === found.is_moderator &&
         prev.approval_status === found.approval_status &&
         prev.updated_at === found.updated_at
       ) {

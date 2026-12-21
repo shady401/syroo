@@ -14,6 +14,7 @@ export interface UserProfile {
   email: string;
   avatar_url: string | null;
   is_admin: boolean;
+  is_moderator?: boolean;
   approval_status?: ApprovalStatus;
   signup_order?: number | null;
   created_at?: string;

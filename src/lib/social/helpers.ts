@@ -182,3 +182,4 @@ export function extractTrendingHashtags(posts: SocialPost[], limit = 8): Array<{
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
     .slice(0, limit);
 }
+

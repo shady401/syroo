@@ -177,12 +177,12 @@ export function ProfileView({
                   <Plus className="w-3.5 h-3.5" />
                   New post
                 </button>
-                {me?.is_admin && (
+                {(me?.is_admin || me?.is_moderator) && (
                   <button
                     type="button"
                     onClick={() => navigate("/admin")}
-                    aria-label="Admin Console"
-                    title="Admin Console"
+                    aria-label={me.is_admin ? "Admin Console" : "Moderator Console"}
+                    title={me.is_admin ? "Admin Console" : "Moderator Console"}
                     className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-white/15 text-white/85 flex items-center justify-center transition-colors md:hidden"
                   >
                     <Shield className="w-4 h-4" />

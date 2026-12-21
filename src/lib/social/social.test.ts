@@ -136,3 +136,4 @@ test("formatCompactCount, formatTimeAgo, getFilterCss, sanitizeWebsiteUrl", () =
   assert.equal(sanitizeWebsiteUrl("syroo.app"), "https://syroo.app");
   assert.equal(sanitizeWebsiteUrl("javascript:alert(1)"), "");
 });
+

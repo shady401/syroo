@@ -38,6 +38,7 @@ const minutesAgo = (mins: number) => new Date(Date.now() - mins * 60_000).toISOS
 
 function createInitialState(): DemoStoreState {
   const adminId = "00000000-0000-4000-8000-000000000001";
+  const modId = "00000000-0000-4000-8000-000000000005";
   const mayaId = "00000000-0000-4000-8000-000000000002";
   const devId = "00000000-0000-4000-8000-000000000003";
   const pendingId = "00000000-0000-4000-8000-000000000004";
@@ -52,9 +53,22 @@ function createInitialState(): DemoStoreState {
       email: "alex@syroo.app",
       avatar_url: null,
       is_admin: true,
+      is_moderator: false,
       approval_status: "approved",
       signup_order: 1,
       created_at: minutesAgo(2400),
+    },
+    {
+      id: modId,
+      username: "syroo_mod",
+      full_name: "Syroo Moderator",
+      email: "mod@syroo.app",
+      avatar_url: null,
+      is_admin: false,
+      is_moderator: true,
+      approval_status: "approved",
+      signup_order: 2,
+      created_at: minutesAgo(2000),
     },
     {
       id: mayaId,
@@ -241,6 +255,7 @@ function createInitialState(): DemoStoreState {
     profiles,
     passwords: {
       [adminId]: "syroo123",
+      [modId]: "syroo123",
       [mayaId]: "syroo123",
       [devId]: "syroo123",
       [pendingId]: "syroo123",
@@ -294,6 +309,27 @@ export function loadDemoStore(): DemoStoreState {
     if (raw) {
       const parsed = JSON.parse(raw) as DemoStoreState;
       if (parsed && Array.isArray(parsed.profiles) && parsed.profiles.length > 0) {
+        // Ensure spare Moderator account exists in already-seeded preview stores
+        const hasMod = parsed.profiles.some(
+          (p) => p.is_moderator || p.username.toLowerCase() === "syroo_mod"
+        );
+        if (!hasMod) {
+          const modId = "00000000-0000-4000-8000-000000000005";
+          parsed.profiles.splice(1, 0, {
+            id: modId,
+            username: "syroo_mod",
+            full_name: "Syroo Moderator",
+            email: "mod@syroo.app",
+            avatar_url: null,
+            is_admin: false,
+            is_moderator: true,
+            approval_status: "approved",
+            signup_order: 2,
+            created_at: minutesAgo(2000),
+          });
+          parsed.passwords = { ...(parsed.passwords || {}), [modId]: "syroo123" };
+          saveDemoStore(parsed);
+        }
         return parsed;
       }
     }
@@ -416,6 +452,25 @@ export function demoSetApprovalStatus(targetId: string, status: ApprovalStatus):
   store.profiles = store.profiles.map((p) => {
     if (p.id === targetId && !p.is_admin) {
       updated = { ...p, approval_status: status, updated_at: new Date().toISOString() };
+      return updated;
+    }
+    return p;
+  });
+  saveDemoStore(store);
+  return updated;
+}
+
+export function demoSetModeratorStatus(targetId: string, isModerator: boolean): UserProfile | null {
+  const store = loadDemoStore();
+  let updated: UserProfile | null = null;
+  store.profiles = store.profiles.map((p) => {
+    if (p.id === targetId && !p.is_admin) {
+      updated = {
+        ...p,
+        is_moderator: isModerator,
+        approval_status: isModerator ? "approved" : p.approval_status,
+        updated_at: new Date().toISOString(),
+      };
       return updated;
     }
     return p;
