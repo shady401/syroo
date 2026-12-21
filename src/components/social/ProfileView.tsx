@@ -19,6 +19,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocial } from "@/contexts/SocialContext";
 import { formatCompactCount, getFilterCss } from "@/lib/social/helpers";
+import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
 import type { SocialPost } from "@/lib/social/types";
 import type { UserProfile } from "@/components/chat/types";
 import { SocialAvatar } from "./SocialAvatar";
@@ -345,6 +346,7 @@ export function ProfileView({
         <div className="grid grid-cols-3 gap-1 md:gap-2">
           {activeGrid.map((post) => {
             const cover = post.media_items[0];
+            const isEmbed = Boolean(cover && isAllowedEmbedUrl(cover.url));
             return (
               <button
                 key={post.id}
@@ -352,13 +354,22 @@ export function ProfileView({
                 onClick={() => onOpenDetail(post)}
                 className="group relative aspect-square overflow-hidden bg-zinc-950 rounded-sm md:rounded-md"
               >
-                {cover ? (
+                {cover && !isEmbed ? (
                   <img
                     src={cover.url}
                     alt={cover.alt || post.caption || "Post"}
                     style={{ filter: getFilterCss(post.filter_id) }}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                   />
+                ) : isEmbed ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
+                    <div className="h-10 w-10 rounded-full bg-white/[0.08] border border-white/10 flex items-center justify-center text-white/85">
+                      <Clapperboard className="w-5 h-5" />
+                    </div>
+                    <p className="text-[11px] font-medium text-white/80 line-clamp-2 leading-snug">
+                      {post.caption || "Syroo Reel"}
+                    </p>
+                  </div>
                 ) : (
                   <div className="w-full h-full flex items-center justify-center p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
                     <p className="text-xs text-white/85 line-clamp-5 leading-relaxed">

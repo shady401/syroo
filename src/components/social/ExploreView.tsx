@@ -7,6 +7,7 @@ import {
   formatCompactCount,
   getFilterCss,
 } from "@/lib/social/helpers";
+import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
 import type { SocialPost } from "@/lib/social/types";
 import { SocialAvatar } from "./SocialAvatar";
 
@@ -143,6 +144,8 @@ export function ExploreView({
         <div className="grid grid-cols-3 gap-1 md:gap-2">
           {filteredPosts.map((post) => {
             const cover = post.media_items[0];
+            const isEmbed = Boolean(cover && isAllowedEmbedUrl(cover.url));
+            const labelOwner = cover?.posted_as === "syroo" ? "syroo" : profilesById[post.author_id]?.username || "member";
             const likeCount = getPostLikeCount(post.id);
             const commentCount = getPostComments(post.id).length;
             return (
@@ -150,10 +153,10 @@ export function ExploreView({
                 key={post.id}
                 type="button"
                 onClick={() => onOpenDetail(post)}
-                aria-label={`Open post by ${profilesById[post.author_id]?.username || "member"}`}
+                aria-label={`Open ${post.post_type === "reel" ? "reel" : "post"} by ${labelOwner}`}
                 className="group relative aspect-square overflow-hidden bg-zinc-950 rounded-sm md:rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                {cover ? (
+                {cover && !isEmbed ? (
                   <img
                     src={cover.url}
                     alt={cover.alt || post.caption || "Explore post"}
@@ -161,6 +164,15 @@ export function ExploreView({
                     style={{ filter: getFilterCss(post.filter_id) }}
                     className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
+                ) : isEmbed ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
+                    <div className="h-10 w-10 rounded-full bg-white/[0.08] border border-white/10 flex items-center justify-center text-white/85">
+                      <Clapperboard className="w-5 h-5" />
+                    </div>
+                    <p className="text-[11px] font-medium text-white/80 line-clamp-2 leading-snug">
+                      {post.caption || "Syroo Reel"}
+                    </p>
+                  </div>
                 ) : (
                   <div className="w-full h-full flex items-center justify-center p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
                     <p className="text-xs text-white/85 line-clamp-5 leading-relaxed">

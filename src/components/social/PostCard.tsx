@@ -17,8 +17,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSocial } from "@/contexts/SocialContext";
 import { formatCompactCount, formatTimeAgo, getFilterCss } from "@/lib/social/helpers";
 import type { SocialPost } from "@/lib/social/types";
+import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
 import { SocialAvatar } from "./SocialAvatar";
 import { RichCaption } from "./RichCaption";
+import { SyrooBrandAvatar, SyrooEmbedPlayer } from "./SyrooEmbedPlayer";
 import { toast } from "sonner";
 
 interface PostCardProps {
@@ -73,6 +75,9 @@ export function PostCard({
   const isOwner = Boolean(profile && profile.id === post.author_id);
   const canDelete = isOwner || Boolean(profile?.is_admin);
   const currentMedia = post.media_items[slideIdx] || post.media_items[0];
+  const isSyrooPost = currentMedia?.posted_as === "syroo";
+  const isEmbed = Boolean(currentMedia && isAllowedEmbedUrl(currentMedia.url));
+  const displayName = isSyrooPost ? "syroo" : author?.username || "member";
 
   const handleMediaTap = () => {
     const now = Date.now();
@@ -103,35 +108,50 @@ export function PostCard({
       {/* Header */}
       <div className="flex items-center justify-between gap-3 py-3 px-1">
         <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (storyGroup && onOpenStoryAuthor) onOpenStoryAuthor(post.author_id);
-              else if (author) onOpenProfile(author.username);
-            }}
-            aria-label={`View ${author?.username || "user"}`}
-            className="shrink-0"
-          >
-            <SocialAvatar
-              profile={author}
-              size="sm"
-              storyState={storyGroup ? (storyGroup.hasUnseen ? "unseen" : "seen") : "none"}
-            />
-          </button>
+          {isSyrooPost ? (
+            <div className="shrink-0">
+              <SyrooBrandAvatar size="sm" />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                if (storyGroup && onOpenStoryAuthor) onOpenStoryAuthor(post.author_id);
+                else if (author) onOpenProfile(author.username);
+              }}
+              aria-label={`View ${author?.username || "user"}`}
+              className="shrink-0"
+            >
+              <SocialAvatar
+                profile={author}
+                size="sm"
+                storyState={storyGroup ? (storyGroup.hasUnseen ? "unseen" : "seen") : "none"}
+              />
+            </button>
+          )}
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-sm leading-tight">
-              <button
-                type="button"
-                onClick={() => author && onOpenProfile(author.username)}
-                className="font-semibold text-white hover:text-white/80 truncate"
-              >
-                {author?.username || "member"}
-              </button>
-              {extras?.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+              {isSyrooPost ? (
+                <>
+                  <span className="font-semibold text-white truncate">syroo</span>
+                  <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => author && onOpenProfile(author.username)}
+                    className="font-semibold text-white hover:text-white/80 truncate"
+                  >
+                    {displayName}
+                  </button>
+                  {extras?.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                </>
+              )}
               <span className="text-white/35 text-xs" aria-hidden="true">·</span>
               <span className="text-white/45 text-xs shrink-0">{formatTimeAgo(post.created_at)}</span>
-              {!isOwner && !following && (
+              {!isSyrooPost && !isOwner && !following && (
                 <>
                   <span className="text-white/35 text-xs" aria-hidden="true">·</span>
                   <button
@@ -189,6 +209,11 @@ export function PostCard({
 
       {/* Media Surface */}
       {currentMedia ? (
+        isEmbed ? (
+          <div className="relative w-full overflow-hidden rounded-lg bg-black border border-white/[0.06] aspect-[4/5] max-h-[600px]">
+            <SyrooEmbedPlayer url={currentMedia.url} title={post.caption || `Reel by ${displayName}`} />
+          </div>
+        ) : (
         <div
           onClick={handleMediaTap}
           className={`relative w-full overflow-hidden rounded-lg bg-zinc-950 border border-white/[0.06] select-none ${
@@ -283,6 +308,7 @@ export function PostCard({
           </>
         )}
         </div>
+        )
       ) : (
         <div
           onClick={handleMediaTap}
@@ -304,7 +330,7 @@ export function PostCard({
           <button
             type="button"
             onClick={() => void toggleLike(post.id)}
-            aria-label={liked ? `Unlike ${author?.username || "post"}` : `Like ${author?.username || "post"}`}
+            aria-label={liked ? `Unlike ${displayName}` : `Like ${displayName}`}
             className="h-10 w-10 -ml-2 rounded-full flex items-center justify-center hover:bg-white/[0.06] transition-transform active:scale-90"
           >
             <Heart
@@ -353,13 +379,17 @@ export function PostCard({
 
         {currentMedia && post.caption && (
           <p className="text-white/85 leading-relaxed">
-            <button
-              type="button"
-              onClick={() => author && onOpenProfile(author.username)}
-              className="font-semibold text-white mr-1.5 hover:text-white/80"
-            >
-              {author?.username || "member"}
-            </button>
+            {isSyrooPost ? (
+              <span className="font-semibold text-white mr-1.5">syroo</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => author && onOpenProfile(author.username)}
+                className="font-semibold text-white mr-1.5 hover:text-white/80"
+              >
+                {displayName}
+              </button>
+            )}
             <RichCaption
               text={post.caption}
               onTagClick={onTagClick}
@@ -385,7 +415,7 @@ export function PostCard({
             value={commentText}
             onChange={(e) => setCommentText(e.target.value)}
             placeholder="Add a comment..."
-            aria-label={`Add a comment on ${author?.username || "post"}`}
+            aria-label={`Add a comment on ${displayName}`}
             className="flex-1 bg-transparent text-xs text-white placeholder:text-white/35 focus:outline-none py-1"
           />
           {commentText.trim() && (

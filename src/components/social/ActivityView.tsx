@@ -1,6 +1,7 @@
-import { CheckCheck, Heart } from "lucide-react";
+import { CheckCheck, Clapperboard, Heart } from "lucide-react";
 import { useSocial } from "@/contexts/SocialContext";
 import { formatTimeAgo } from "@/lib/social/helpers";
+import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
 import type { SocialNotification, SocialPost } from "@/lib/social/types";
 import { SocialAvatar } from "./SocialAvatar";
 
@@ -117,13 +118,18 @@ export function ActivityView({ onOpenPost, onOpenProfile }: ActivityViewProps) {
                   <button
                     type="button"
                     onClick={() => onOpenPost(relatedPost)}
-                    className="w-11 h-11 rounded-md overflow-hidden shrink-0 border border-white/10"
+                    aria-label="Open post"
+                    className="w-11 h-11 rounded-md overflow-hidden shrink-0 border border-white/10 bg-zinc-900 flex items-center justify-center text-white/75"
                   >
-                    <img
-                      src={relatedPost.media_items[0].url}
-                      alt="Post thumbnail"
-                      className="w-full h-full object-cover"
-                    />
+                    {isAllowedEmbedUrl(relatedPost.media_items[0].url) ? (
+                      <Clapperboard className="w-4 h-4" />
+                    ) : (
+                      <img
+                        src={relatedPost.media_items[0].url}
+                        alt="Post thumbnail"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
                   </button>
                 ) : null}
               </div>

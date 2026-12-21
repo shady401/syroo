@@ -15,8 +15,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSocial } from "@/contexts/SocialContext";
 import { formatCompactCount, formatTimeAgo, getFilterCss } from "@/lib/social/helpers";
 import type { SocialComment, SocialPost } from "@/lib/social/types";
+import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
 import { SocialAvatar } from "./SocialAvatar";
 import { RichCaption } from "./RichCaption";
+import { SyrooBrandAvatar, SyrooEmbedPlayer } from "./SyrooEmbedPlayer";
 
 interface PostDetailModalProps {
   post: SocialPost;
@@ -64,6 +66,9 @@ export function PostDetailModal({
   const following = isFollowing(post.author_id);
   const comments = getPostComments(post.id);
   const currentMedia = post.media_items[slideIdx] || post.media_items[0];
+  const isSyrooPost = currentMedia?.posted_as === "syroo";
+  const isEmbed = Boolean(currentMedia && isAllowedEmbedUrl(currentMedia.url));
+  const displayName = isSyrooPost ? "syroo" : author?.username || "member";
 
   const { topLevel, repliesByParent } = useMemo(() => {
     const top: SocialComment[] = [];
@@ -100,7 +105,11 @@ export function PostDetailModal({
       >
         {/* Left Media */}
         <div className="relative bg-black flex items-center justify-center min-h-[260px] max-h-[45vh] md:max-h-none border-b md:border-b-0 md:border-r border-white/10">
-          {currentMedia?.type === "video" ? (
+          {isEmbed && currentMedia ? (
+            <div className="w-full h-full">
+              <SyrooEmbedPlayer url={currentMedia.url} title={post.caption || `Reel by ${displayName}`} />
+            </div>
+          ) : currentMedia?.type === "video" ? (
             <video
               src={currentMedia.url}
               controls
@@ -164,30 +173,43 @@ export function PostDetailModal({
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <SocialAvatar profile={author} size="sm" />
+              {isSyrooPost ? (
+                <SyrooBrandAvatar size="sm" />
+              ) : (
+                <SocialAvatar profile={author} size="sm" />
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-sm">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (author) {
-                        onOpenProfile(author.username);
-                        onClose();
-                      }
-                    }}
-                    className="font-semibold text-white hover:underline truncate"
-                  >
-                    {author?.username || "member"}
-                  </button>
-                  {extras?.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
-                  {!isOwner && !following && (
-                    <button
-                      type="button"
-                      onClick={() => void toggleFollow(post.author_id)}
-                      className="text-xs font-semibold text-sky-400 hover:text-sky-300 ml-1"
-                    >
-                      Follow
-                    </button>
+                  {isSyrooPost ? (
+                    <>
+                      <span className="font-semibold text-white truncate">syroo</span>
+                      <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (author) {
+                            onOpenProfile(author.username);
+                            onClose();
+                          }
+                        }}
+                        className="font-semibold text-white hover:underline truncate"
+                      >
+                        {displayName}
+                      </button>
+                      {extras?.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                      {!isOwner && !following && (
+                        <button
+                          type="button"
+                          onClick={() => void toggleFollow(post.author_id)}
+                          className="text-xs font-semibold text-sky-400 hover:text-sky-300 ml-1"
+                        >
+                          Follow
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
                 {post.location && (
@@ -225,20 +247,28 @@ export function PostDetailModal({
           <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-4">
             {post.caption && (
               <div className="flex items-start gap-2.5">
-                <SocialAvatar profile={author} size="xs" />
+                {isSyrooPost ? (
+                  <SyrooBrandAvatar size="xs" />
+                ) : (
+                  <SocialAvatar profile={author} size="xs" />
+                )}
                 <div className="text-sm text-white/85 leading-relaxed min-w-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (author) {
-                        onOpenProfile(author.username);
-                        onClose();
-                      }
-                    }}
-                    className="font-semibold text-white mr-1.5"
-                  >
-                    {author?.username || "member"}
-                  </button>
+                  {isSyrooPost ? (
+                    <span className="font-semibold text-white mr-1.5">syroo</span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (author) {
+                          onOpenProfile(author.username);
+                          onClose();
+                        }
+                      }}
+                      className="font-semibold text-white mr-1.5"
+                    >
+                      {displayName}
+                    </button>
+                  )}
                   <RichCaption
                     text={post.caption}
                     onTagClick={(tag) => {

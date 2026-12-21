@@ -120,7 +120,7 @@ CREATE POLICY "app_settings_read_authenticated"
   ON public.app_settings
   FOR SELECT
   TO authenticated
-  USING (key = 'instagram_reels_feed' OR public.is_staff());
+  USING (key IN ('instagram_reels_feed', 'curated_reels_feed') OR public.is_staff());
 
 DROP POLICY IF EXISTS "app_settings_write_staff" ON public.app_settings;
 CREATE POLICY "app_settings_write_staff"

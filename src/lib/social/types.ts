@@ -8,6 +8,7 @@ export interface SocialMediaItem {
   url: string;
   type: "image" | "video";
   alt?: string;
+  posted_as?: "syroo" | "user";
 }
 
 export interface SocialPost {

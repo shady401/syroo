@@ -47,6 +47,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { AdminGamesPanel } from "@/components/games/AdminGamesPanel";
 import { InstagramFeedAdminPanel } from "@/components/admin/InstagramFeedAdminPanel";
+import { CuratedReelsAdminPanel } from "@/components/admin/CuratedReelsAdminPanel";
 
 type AdminSection = "approvals" | "members" | "instagram" | "games" | "storage";
 type ApprovalFilter = "pending" | "approved" | "rejected" | "all";
@@ -472,7 +473,7 @@ const Admin = () => {
   const navItems: Array<{ id: AdminSection; label: string; icon: typeof UserCheck; count?: number }> = [
     { id: "approvals", label: "Approvals", icon: UserCheck, count: pendingAccounts.length },
     { id: "members", label: "Members", icon: Users, count: approvedAccounts.length },
-    { id: "instagram", label: "Instagram Reels", icon: Clapperboard },
+    { id: "instagram", label: "Reels Feed", icon: Clapperboard },
     ...(isAdmin
       ? [
           { id: "games" as const, label: "Games Hub", icon: Gamepad2 },
@@ -542,7 +543,7 @@ const Admin = () => {
                   active ? "bg-white text-black font-semibold" : "text-white/60 hover:text-white"
                 }`}
               >
-                <span>{item.id === "instagram" ? "IG Reels" : item.id === "storage" ? "Storage" : item.id === "games" ? "Games" : item.label}</span>
+                <span>{item.id === "instagram" ? "Reels" : item.id === "storage" ? "Storage" : item.id === "games" ? "Games" : item.label}</span>
                 {item.id === "approvals" && (item.count ?? 0) > 0 && (
                   <span
                     className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
@@ -884,9 +885,25 @@ const Admin = () => {
               </section>
             )}
 
-            {/* SECTION: Instagram Reels Feed */}
+            {/* SECTION: Reels Feed (Curated Links + Optional Behold Auto-Sync) */}
             {activeSection === "instagram" && (
-              <InstagramFeedAdminPanel currentUserId={profile.id} />
+              <div className="space-y-8">
+                <CuratedReelsAdminPanel
+                  currentUserId={profile.id}
+                  currentUsername={profile.username}
+                />
+
+                <details className="rounded-2xl bg-[#0a0a0a]/60 border border-white/10 group">
+                  <summary className="px-4 sm:px-5 py-3.5 cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-medium text-white/70 hover:text-white transition-colors">
+                    <span>Optional: Behold.so auto-sync (own Instagram account)</span>
+                    <span className="text-[11px] text-white/40 group-open:hidden">Show</span>
+                    <span className="text-[11px] text-white/40 hidden group-open:inline">Hide</span>
+                  </summary>
+                  <div className="px-4 sm:px-5 pb-5 pt-2 border-t border-white/[0.08]">
+                    <InstagramFeedAdminPanel currentUserId={profile.id} />
+                  </div>
+                </details>
+              </div>
             )}
 
             {/* SECTION: Games Hub Management (Admin only) */}
