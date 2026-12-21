@@ -269,7 +269,8 @@ export function ReelsView({
 
   const nativeReels = posts.filter((p) => p.post_type === "reel");
   const hasIgReels = Boolean(igFeed?.configured && igFeed.reels.length > 0);
-  const showNativeReels = !hasIgReels || !igFeed?.showOnlyInstagram;
+  const igConnectedEmpty = Boolean(igFeed?.configured && !hasIgReels && !igFeed.error && igFeed.username);
+  const showNativeReels = (!hasIgReels && !igConnectedEmpty) || !igFeed?.showOnlyInstagram;
   const visibleNativeReels = showNativeReels ? nativeReels : [];
 
   if (loadingIg && nativeReels.length === 0) {
@@ -277,6 +278,57 @@ export function ReelsView({
       <div className="flex flex-col items-center justify-center py-24 px-6 text-center gap-3">
         <Loader2 className="w-6 h-6 text-white/50 animate-spin" />
         <p className="text-xs text-white/45">Loading Reels...</p>
+      </div>
+    );
+  }
+
+  if (igConnectedEmpty && visibleNativeReels.length === 0 && igFeed?.username) {
+    return (
+      <div className="flex flex-col items-center justify-center py-20 px-6 text-center gap-5">
+        {igFeed.profilePictureUrl ? (
+          <img
+            src={igFeed.profilePictureUrl}
+            alt={`@${igFeed.username}`}
+            referrerPolicy="no-referrer"
+            className="w-20 h-20 rounded-full object-cover border border-white/15"
+          />
+        ) : (
+          <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-white/80">
+            <Instagram className="w-8 h-8" />
+          </div>
+        )}
+        <div className="max-w-sm space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-white">
+            <Instagram className="w-4 h-4" />
+            <span>@{igFeed.username}</span>
+            <span className="text-[11px] font-medium text-emerald-400">Connected</span>
+          </div>
+          <h2 className="text-lg font-semibold text-white">Waiting for your first Reel</h2>
+          <p className="text-xs text-white/50 leading-relaxed">
+            Your Instagram account is linked via Behold.so, but no public Reels or posts have synced yet. New Reels you post on Instagram will appear here automatically.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          <a
+            href={`https://www.instagram.com/${encodeURIComponent(igFeed.username)}/`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-10 px-5 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 inline-flex items-center gap-1.5"
+          >
+            <span>Open Instagram</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+          {isStaff && (
+            <button
+              type="button"
+              onClick={() => navigate("/admin?section=instagram")}
+              className="h-10 px-4 rounded-lg bg-white/[0.08] border border-white/15 text-xs font-semibold text-white hover:bg-white/[0.14] inline-flex items-center gap-1.5"
+            >
+              <Settings2 className="w-3.5 h-3.5" />
+              <span>Manage Feed</span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -334,7 +386,7 @@ export function ReelsView({
           className="absolute top-3 right-3 md:right-5 z-20 h-9 px-3 rounded-lg bg-[#0a0a0a]/90 backdrop-blur-md border border-white/15 text-xs font-medium text-white hover:bg-white hover:text-black inline-flex items-center gap-1.5 transition-colors shadow-lg"
         >
           <Instagram className="w-3.5 h-3.5" />
-          <span>Connect Instagram</span>
+          <span>{igConnectedEmpty && igFeed?.username ? `@${igFeed.username}` : "Connect Instagram"}</span>
         </button>
       )}
 

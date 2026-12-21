@@ -1,9 +1,13 @@
 // Pure, framework-agnostic helpers for Behold.so single-account Instagram Reels feeds.
 
+export const DEFAULT_BEHOLD_FEED_ID = "CfFMYw1ttG3xCrjTm5oy";
+export const DEFAULT_BEHOLD_FEED_URL = `https://feeds.behold.so/${DEFAULT_BEHOLD_FEED_ID}`;
+
 export interface InstagramFeedConfig {
   feedUrl: string;
   showOnlyInstagram: boolean;
   updatedAt?: string;
+  disabled?: boolean;
 }
 
 export interface InstagramReelItem {
@@ -20,9 +24,12 @@ export interface InstagramReelItem {
 export interface NormalizedInstagramFeed {
   configured: boolean;
   username: string | null;
+  profilePictureUrl?: string | null;
+  followersCount?: number | null;
+  biography?: string | null;
   reels: InstagramReelItem[];
   showOnlyInstagram: boolean;
-  source: "env" | "settings" | "local" | "none";
+  source: "env" | "settings" | "default" | "local" | "none";
   error?: string;
 }
 
@@ -43,6 +50,30 @@ export function isValidBeholdFeedUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Accepts a Behold.so JSON feed URL, a pasted <behold-widget feed-id="..."> snippet,
+ * or a bare Behold feed ID, and returns the canonical https://feeds.behold.so/<id> URL.
+ */
+export function parseBeholdFeedInput(raw: string): string | null {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return null;
+
+  if (isValidBeholdFeedUrl(trimmed)) return trimmed;
+
+  const widgetMatch = trimmed.match(/feed-id=["']([A-Za-z0-9_-]{4,64})["']/i);
+  if (widgetMatch?.[1]) {
+    const candidate = `https://feeds.behold.so/${widgetMatch[1]}`;
+    return isValidBeholdFeedUrl(candidate) ? candidate : null;
+  }
+
+  if (/^[A-Za-z0-9_-]{8,64}$/.test(trimmed)) {
+    const candidate = `https://feeds.behold.so/${trimmed}`;
+    return isValidBeholdFeedUrl(candidate) ? candidate : null;
+  }
+
+  return null;
 }
 
 export function sanitizeHttpsUrl(raw: unknown): string | null {
@@ -82,6 +113,16 @@ export function normalizeBeholdFeed(
   const rootUsername =
     rootObj && typeof rootObj.username === "string" && rootObj.username.trim()
       ? rootObj.username.trim().replace(/^@+/, "")
+      : null;
+
+  const profilePictureUrl = rootObj ? sanitizeHttpsUrl(rootObj.profilePictureUrl) : null;
+  const followersCount =
+    rootObj && typeof rootObj.followersCount === "number" && Number.isFinite(rootObj.followersCount)
+      ? rootObj.followersCount
+      : null;
+  const biography =
+    rootObj && typeof rootObj.biography === "string" && rootObj.biography.trim()
+      ? rootObj.biography.trim().slice(0, 300)
       : null;
 
   const parsedItems: Array<InstagramReelItem & { isReel: boolean }> = [];
@@ -145,6 +186,9 @@ export function normalizeBeholdFeed(
   return {
     configured: true,
     username: rootUsername || reels[0]?.username || null,
+    profilePictureUrl,
+    followersCount,
+    biography,
     reels,
     showOnlyInstagram: options.showOnlyInstagram ?? true,
     source: options.source ?? "settings",

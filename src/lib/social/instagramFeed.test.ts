@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isValidBeholdFeedUrl, normalizeBeholdFeed } from "./instagramFeedHelpers";
+import { isValidBeholdFeedUrl, normalizeBeholdFeed, parseBeholdFeedInput } from "./instagramFeedHelpers";
 import { getProfileRoleLabel, isApprovedProfile, isModeratorProfile, isStaffProfile } from "../chatLogic";
 import type { UserProfile } from "@/components/chat/types";
 
@@ -13,6 +13,23 @@ test("isValidBeholdFeedUrl allows only strict https://feeds.behold.so/<id> URLs"
   assert.equal(isValidBeholdFeedUrl("https://feeds.behold.so/foo/bar"), false);
   assert.equal(isValidBeholdFeedUrl("http://127.0.0.1/AbCd"), false);
   assert.equal(isValidBeholdFeedUrl("javascript:alert(1)"), false);
+});
+
+test("parseBeholdFeedInput extracts URL from full URL, widget snippet, or bare feed ID", () => {
+  assert.equal(
+    parseBeholdFeedInput("https://feeds.behold.so/CfFMYw1ttG3xCrjTm5oy"),
+    "https://feeds.behold.so/CfFMYw1ttG3xCrjTm5oy"
+  );
+  assert.equal(
+    parseBeholdFeedInput('<behold-widget feed-id="CfFMYw1ttG3xCrjTm5oy"></behold-widget><script></script>'),
+    "https://feeds.behold.so/CfFMYw1ttG3xCrjTm5oy"
+  );
+  assert.equal(
+    parseBeholdFeedInput("CfFMYw1ttG3xCrjTm5oy"),
+    "https://feeds.behold.so/CfFMYw1ttG3xCrjTm5oy"
+  );
+  assert.equal(parseBeholdFeedInput("https://evil.com/CfFMYw1ttG3xCrjTm5oy"), null);
+  assert.equal(parseBeholdFeedInput("javascript:alert(1)"), null);
 });
 
 test("normalizeBeholdFeed parses v2 Behold payloads and prefers video/reel items", () => {

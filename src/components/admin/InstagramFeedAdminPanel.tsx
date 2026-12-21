@@ -12,6 +12,7 @@ import {
   fetchInstagramReels,
   isValidBeholdFeedUrl,
   loadInstagramFeedConfig,
+  parseBeholdFeedInput,
   saveInstagramFeedConfig,
   type InstagramReelItem,
 } from "@/lib/social/instagramFeed";
@@ -22,7 +23,7 @@ interface InstagramFeedAdminPanelProps {
 }
 
 export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPanelProps) {
-  const [feedUrl, setFeedUrl] = useState("");
+  const [feedInput, setFeedInput] = useState("");
   const [showOnlyInstagram, setShowOnlyInstagram] = useState(true);
   const [loadingConfig, setLoadingConfig] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -30,60 +31,68 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusOk, setStatusOk] = useState<string | null>(null);
   const [previewUser, setPreviewUser] = useState<string | null>(null);
+  const [previewAvatar, setPreviewAvatar] = useState<string | null>(null);
+  const [previewFollowers, setPreviewFollowers] = useState<number | null>(null);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [previewReels, setPreviewReels] = useState<InstagramReelItem[]>([]);
   const [hasSavedConfig, setHasSavedConfig] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    const init = async () => {
-      try {
-        const cfg = await loadInstagramFeedConfig();
-        if (!active) return;
-        if (cfg) {
-          setFeedUrl(cfg.feedUrl);
-          setShowOnlyInstagram(cfg.showOnlyInstagram);
-          setHasSavedConfig(true);
-        }
-        const live = await fetchInstagramReels();
-        if (!active) return;
-        if (live.configured) {
-          setPreviewUser(live.username);
-          setPreviewSource(live.source);
-          setPreviewReels(live.reels.slice(0, 6));
-          if (live.error && !cfg) setStatusError(live.error);
-        }
-      } finally {
-        if (active) setLoadingConfig(false);
+  const loadFeedState = async () => {
+    try {
+      const cfg = await loadInstagramFeedConfig();
+      if (cfg) {
+        setFeedInput(cfg.feedUrl);
+        setShowOnlyInstagram(cfg.showOnlyInstagram);
+        setHasSavedConfig(true);
+      } else {
+        setFeedInput("");
+        setHasSavedConfig(false);
       }
-    };
-    void init();
-    return () => {
-      active = false;
-    };
+      const live = await fetchInstagramReels();
+      if (live.configured) {
+        setPreviewUser(live.username);
+        setPreviewAvatar(live.profilePictureUrl ?? null);
+        setPreviewFollowers(typeof live.followersCount === "number" ? live.followersCount : null);
+        setPreviewSource(live.source);
+        setPreviewReels(live.reels.slice(0, 6));
+        if (live.error && !cfg) setStatusError(live.error);
+      } else {
+        setPreviewUser(null);
+        setPreviewAvatar(null);
+        setPreviewFollowers(null);
+        setPreviewSource(null);
+        setPreviewReels([]);
+      }
+    } finally {
+      setLoadingConfig(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadFeedState();
   }, []);
 
   const handleTestAndSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = feedUrl.trim();
     setStatusError(null);
     setStatusOk(null);
 
-    if (!isValidBeholdFeedUrl(trimmed)) {
-      setStatusError("Enter a valid Behold.so feed URL starting with https://feeds.behold.so/");
+    const canonicalUrl = parseBeholdFeedInput(feedInput);
+    if (!canonicalUrl) {
+      setStatusError("Paste a valid Behold.so feed URL, feed ID, or <behold-widget> snippet.");
       return;
     }
 
     setSaving(true);
     try {
-      const tested = await fetchInstagramReels({ previewUrl: trimmed });
+      const tested = await fetchInstagramReels({ previewUrl: canonicalUrl });
       if (tested.error) {
         setStatusError(tested.error);
         return;
       }
 
       const saved = await saveInstagramFeedConfig(
-        { feedUrl: trimmed, showOnlyInstagram },
+        { feedUrl: canonicalUrl, showOnlyInstagram },
         currentUserId
       );
       if (!saved.ok) {
@@ -91,17 +100,22 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
         return;
       }
 
+      setFeedInput(canonicalUrl);
       setHasSavedConfig(true);
       setPreviewUser(tested.username);
+      setPreviewAvatar(tested.profilePictureUrl ?? null);
+      setPreviewFollowers(typeof tested.followersCount === "number" ? tested.followersCount : null);
       setPreviewSource(tested.source);
       setPreviewReels(tested.reels.slice(0, 6));
       setStatusOk(
-        `Connected${tested.username ? ` @${tested.username}` : ""} · Loaded ${tested.reels.length} item${tested.reels.length === 1 ? "" : "s"}.`
+        tested.reels.length > 0
+          ? `Connected${tested.username ? ` @${tested.username}` : ""} · Loaded ${tested.reels.length} item${tested.reels.length === 1 ? "" : "s"}.`
+          : `Connected${tested.username ? ` @${tested.username}` : ""} · No public Reels or posts returned yet.`
       );
       toast({
         title: "Instagram Reels connected",
         description: tested.username
-          ? `Showing reels from @${tested.username}.`
+          ? `Linked to @${tested.username}.`
           : "Single-account feed saved.",
       });
     } finally {
@@ -111,9 +125,10 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
 
   const handleToggleOnlyInstagram = async (next: boolean) => {
     setShowOnlyInstagram(next);
-    if (!hasSavedConfig || !isValidBeholdFeedUrl(feedUrl)) return;
+    const canonicalUrl = parseBeholdFeedInput(feedInput);
+    if (!hasSavedConfig || !canonicalUrl || !isValidBeholdFeedUrl(canonicalUrl)) return;
     const saved = await saveInstagramFeedConfig(
-      { feedUrl: feedUrl.trim(), showOnlyInstagram: next },
+      { feedUrl: canonicalUrl, showOnlyInstagram: next },
       currentUserId
     );
     if (!saved.ok) {
@@ -136,9 +151,11 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
         setStatusError(res.error || "Could not disconnect feed.");
         return;
       }
-      setFeedUrl("");
+      setFeedInput("");
       setHasSavedConfig(false);
       setPreviewUser(null);
+      setPreviewAvatar(null);
+      setPreviewFollowers(null);
       setPreviewSource(null);
       setPreviewReels([]);
       setStatusOk("Instagram feed disconnected. Native Syroo reels will display normally.");
@@ -171,24 +188,47 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
         )}
       </div>
 
-      {/* Setup Steps */}
-      <div className="rounded-2xl bg-[#0a0a0a] border border-white/10 p-4 sm:p-5 space-y-3">
-        <p className="text-xs font-semibold text-white">3-step setup</p>
-        <ol className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-white/60">
-          <li className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-1">
-            <span className="text-white font-semibold block">1. Connect Instagram</span>
-            <span>Sign in to Behold.so and link your single Instagram account.</span>
-          </li>
-          <li className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-1">
-            <span className="text-white font-semibold block">2. Create JSON Feed</span>
-            <span>Copy the public feed link starting with feeds.behold.so/.</span>
-          </li>
-          <li className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-1">
-            <span className="text-white font-semibold block">3. Paste & Save</span>
-            <span>Save it below so your Reels tab stays synced automatically.</span>
-          </li>
-        </ol>
-      </div>
+      {/* Connected Account Banner */}
+      {previewUser && (
+        <div className="rounded-2xl bg-[#0a0a0a] border border-white/10 p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {previewAvatar ? (
+              <img
+                src={previewAvatar}
+                alt={`@${previewUser}`}
+                referrerPolicy="no-referrer"
+                className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-white/[0.08] border border-white/10 flex items-center justify-center text-white shrink-0">
+                <Instagram className="w-5 h-5" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white truncate">
+                @{previewUser}
+                <span className="ml-2 text-[11px] font-medium text-emerald-400">Connected</span>
+              </p>
+              <p className="text-xs text-white/50 truncate">
+                {typeof previewFollowers === "number" ? `${previewFollowers} followers · ` : ""}
+                {previewReels.length > 0
+                  ? `${previewReels.length} synced item${previewReels.length === 1 ? "" : "s"}`
+                  : "Waiting for public Reels or posts on Instagram"}
+              </p>
+            </div>
+          </div>
+
+          <a
+            href={`https://www.instagram.com/${encodeURIComponent(previewUser)}/`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="h-8 px-3 rounded-lg bg-white/[0.06] border border-white/10 text-xs font-medium text-white hover:bg-white/[0.12] inline-flex items-center gap-1.5 shrink-0 transition-colors"
+          >
+            <span>Open IG</span>
+            <ExternalLink className="w-3 h-3 text-white/60" />
+          </a>
+        </div>
+      )}
 
       {/* Feed Form */}
       <form
@@ -204,24 +244,25 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
           <>
             <div className="space-y-1.5">
               <label htmlFor="behold-feed-url" className="block text-xs font-medium text-white/80">
-                Behold.so JSON Feed URL
+                Behold.so Feed URL, Feed ID, or Embed Snippet
               </label>
               <input
                 id="behold-feed-url"
-                type="url"
-                value={feedUrl}
+                type="text"
+                value={feedInput}
                 onChange={(e) => {
-                  setFeedUrl(e.target.value);
+                  setFeedInput(e.target.value);
                   setStatusError(null);
                   setStatusOk(null);
                 }}
-                placeholder="https://feeds.behold.so/XXXXXXXX"
+                placeholder="https://feeds.behold.so/XXXXXXXX or <behold-widget feed-id=...>"
                 className="w-full h-10 px-3.5 rounded-xl bg-white/[0.04] border border-white/15 text-xs sm:text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-white/40 transition-colors"
                 required
               />
               <p className="text-[11px] text-white/40">
-                Only HTTPS URLs from feeds.behold.so are accepted. You can also set the{" "}
-                <span className="font-mono text-white/60">INSTAGRAM_FEED_URL</span> environment variable on your host.
+                Accepts HTTPS <span className="font-mono text-white/60">feeds.behold.so</span> links, a Behold feed ID, or a pasted{" "}
+                <span className="font-mono text-white/60">&lt;behold-widget&gt;</span> snippet. You can also override it via{" "}
+                <span className="font-mono text-white/60">INSTAGRAM_FEED_URL</span>.
               </p>
             </div>
 
@@ -289,6 +330,11 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
                   Active source: server environment variable
                 </span>
               )}
+              {previewSource === "default" && (
+                <span className="text-[11px] text-white/45 ml-auto">
+                  Active source: connected default feed
+                </span>
+              )}
             </div>
           </>
         )}
@@ -299,16 +345,23 @@ export function InstagramFeedAdminPanel({ currentUserId }: InstagramFeedAdminPan
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-semibold text-white">Feed Preview</h2>
           <span className="text-[11px] text-white/45 tabular-nums">
-            {previewReels.length > 0 ? `${previewReels.length} shown` : "No items loaded"}
+            {previewReels.length > 0 ? `${previewReels.length} shown` : "No items yet"}
           </span>
         </div>
 
         {previewReels.length === 0 ? (
           <div className="py-8 text-center space-y-2">
             <Clapperboard className="w-5 h-5 text-white/30 mx-auto" />
-            <p className="text-xs text-white/45">
-              Save a Behold.so URL above to preview your latest Reels here.
+            <p className="text-xs text-white/55">
+              {previewUser
+                ? `@${previewUser} is connected, but Behold.so returned 0 posts right now.`
+                : "Save a Behold.so feed above to preview your latest Reels here."}
             </p>
+            {previewUser && (
+              <p className="text-[11px] text-white/40 max-w-md mx-auto">
+                Make sure your Instagram account has public Reels/posts and that Behold.so has refreshed the feed. They will appear automatically here and on the Reels tab.
+              </p>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">

@@ -11,6 +11,8 @@ import { verifySupabaseUser } from "./_verifyUser.js";
 
 export const config = { runtime: "nodejs" };
 
+const DEFAULT_BEHOLD_FEED_URL = "https://feeds.behold.so/CfFMYw1ttG3xCrjTm5oy";
+
 function isValidBeholdFeedUrl(raw: string): boolean {
   const trimmed = (raw || "").trim();
   if (!trimmed) return false;
@@ -44,7 +46,11 @@ function asObj(v: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function normalizeBehold(payload: unknown, showOnlyInstagram: boolean, source: "env" | "settings") {
+function normalizeBehold(
+  payload: unknown,
+  showOnlyInstagram: boolean,
+  source: "env" | "settings" | "default"
+) {
   const root = asObj(payload);
   const rawList: unknown[] = Array.isArray(payload)
     ? payload
@@ -54,6 +60,15 @@ function normalizeBehold(payload: unknown, showOnlyInstagram: boolean, source: "
   const rootUsername =
     root && typeof root.username === "string" && root.username.trim()
       ? root.username.trim().replace(/^@+/, "")
+      : null;
+  const profilePictureUrl = root ? sanitizeUrl(root.profilePictureUrl) : null;
+  const followersCount =
+    root && typeof root.followersCount === "number" && Number.isFinite(root.followersCount)
+      ? root.followersCount
+      : null;
+  const biography =
+    root && typeof root.biography === "string" && root.biography.trim()
+      ? root.biography.trim().slice(0, 300)
       : null;
 
   const items: Array<{
@@ -120,6 +135,9 @@ function normalizeBehold(payload: unknown, showOnlyInstagram: boolean, source: "
   return {
     configured: true,
     username: rootUsername || chosen[0]?.username || null,
+    profilePictureUrl,
+    followersCount,
+    biography,
     reels: chosen,
     showOnlyInstagram,
     source,
@@ -161,6 +179,7 @@ async function isStaffUser(userId: string, authHeader: string): Promise<boolean>
 async function readFeedConfigFromSupabase(authHeader: string): Promise<{
   feedUrl: string;
   showOnlyInstagram: boolean;
+  disabled?: boolean;
 } | null> {
   const { url, serviceKey, anonKey } = getSupabaseEnv();
   if (!url) return null;
@@ -177,9 +196,15 @@ async function readFeedConfigFromSupabase(authHeader: string): Promise<{
       }
     );
     if (!res.ok) return null;
-    const rows = (await res.json()) as Array<{ value?: { feedUrl?: string; showOnlyInstagram?: boolean } }>;
+    const rows = (await res.json()) as Array<{
+      value?: { feedUrl?: string; showOnlyInstagram?: boolean; disabled?: boolean };
+    }>;
     const val = rows?.[0]?.value;
-    if (!val?.feedUrl || !isValidBeholdFeedUrl(val.feedUrl)) return null;
+    if (!val) return null;
+    if (val.disabled === true) {
+      return { feedUrl: "", showOnlyInstagram: true, disabled: true };
+    }
+    if (!val.feedUrl || !isValidBeholdFeedUrl(val.feedUrl)) return null;
     return {
       feedUrl: val.feedUrl.trim(),
       showOnlyInstagram: val.showOnlyInstagram !== false,
@@ -207,7 +232,7 @@ export default async function handler(req: any, res: any) {
 
   let targetFeedUrl = "";
   let showOnlyInstagram = true;
-  let source: "env" | "settings" = "env";
+  let source: "env" | "settings" | "default" = "env";
 
   if (previewUrl) {
     // Only authenticated Admins or Moderators may preview an arbitrary Behold.so feed URL
@@ -227,10 +252,16 @@ export default async function handler(req: any, res: any) {
       source = "env";
     } else {
       const dbCfg = await readFeedConfigFromSupabase(authHeader);
-      if (dbCfg) {
+      if (dbCfg?.disabled) {
+        targetFeedUrl = "";
+      } else if (dbCfg) {
         targetFeedUrl = dbCfg.feedUrl;
         showOnlyInstagram = dbCfg.showOnlyInstagram;
         source = "settings";
+      } else if (isValidBeholdFeedUrl(DEFAULT_BEHOLD_FEED_URL)) {
+        targetFeedUrl = DEFAULT_BEHOLD_FEED_URL;
+        showOnlyInstagram = true;
+        source = "default";
       }
     }
   }
