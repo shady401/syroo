@@ -308,3 +308,7 @@ BEGIN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.social_notifications; EXCEPTION WHEN duplicate_object THEN NULL; END;
   END IF;
 END $$;
+
+-- Immediately refresh Supabase PostgREST schema cache so social_* tables are discoverable
+NOTIFY pgrst, 'reload schema';
+
