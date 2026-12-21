@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft,
   Search,
   Star,
   Trophy,
@@ -20,6 +19,7 @@ import { GLOBAL_CONVERSATION_ID } from "@/lib/chatLogic";
 import { GameCardVisual } from "@/components/games/GameCardVisual";
 import { UserAvatar } from "@/components/chat/UserAvatar";
 import { ChatSkeleton } from "@/components/ChatSkeleton";
+import { AppShell } from "@/components/layout/AppShell";
 import type { GameId } from "@/lib/games/types";
 
 type HubTab = "all" | "duel" | "party" | "favorites" | "history" | "leaderboards";
@@ -139,18 +139,10 @@ const Games = () => {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-black text-white flex flex-col">
+    <AppShell activeNav="games">
       {/* Header */}
-      <header className="sticky top-0 z-30 h-14 px-3 sm:px-6 bg-[#050507]/95 backdrop-blur-md border-b border-white/10 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => navigate("/chats")}
-            className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center gap-1.5 shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Chats</span>
-          </button>
+      <header className="sticky top-0 z-30 h-14 px-4 sm:px-6 bg-[#050507]/95 backdrop-blur-md border-b border-white/[0.08] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
           <span className="font-syne text-base font-bold tracking-tight text-white truncate">
             Games Hub
           </span>
@@ -177,7 +169,7 @@ const Games = () => {
         </form>
       </header>
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 pb-20 md:pb-8 space-y-6">
         {/* Compact Personal Stats Strip */}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-2xl bg-[#0b0b0f] border border-white/10 p-4">
@@ -443,7 +435,7 @@ const Games = () => {
           )}
         </section>
       </main>
-    </div>
+    </AppShell>
   );
 };
 

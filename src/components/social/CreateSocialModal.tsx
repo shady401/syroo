@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Camera,
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Loader2,
   MapPin,
   Plus,
   Trash2,
@@ -29,6 +31,8 @@ export function CreateSocialModal() {
   const [location, setLocation] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,11 +49,14 @@ export function CreateSocialModal() {
     setFilterId("normal");
     setCaption("");
     setLocation("");
+    setErrorMsg(null);
+    setDragging(false);
     closeComposer();
   };
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    setErrorMsg(null);
     setUploading(true);
     try {
       const added: SocialMediaItem[] = [];
@@ -60,7 +67,9 @@ export function CreateSocialModal() {
       setMediaItems((prev) => (mode === "post" ? [...prev, ...added].slice(0, 6) : added.slice(0, 1)));
       setActiveSlide(0);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not process media");
+      const msg = err instanceof Error ? err.message : "Could not process media.";
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -80,9 +89,21 @@ export function CreateSocialModal() {
     }
   };
 
+  const canShare =
+    mode === "post"
+      ? mediaItems.length > 0 || caption.trim().length > 0
+      : mediaItems.length > 0;
+
   const handlePublish = async () => {
-    if (mediaItems.length === 0) {
-      toast.error("Add a photo or video first.");
+    if (uploading) return;
+    setErrorMsg(null);
+    if (!canShare) {
+      const msg =
+        mode === "post"
+          ? "Add a photo, video, or write a caption first."
+          : "Add a photo or video first.";
+      setErrorMsg(msg);
+      toast.error(msg);
       return;
     }
     setPublishing(true);
@@ -96,6 +117,7 @@ export function CreateSocialModal() {
           filter_id: filterId,
         });
         if (created) resetAndClose();
+        else setErrorMsg("Could not post your story. Please try again.");
       } else {
         const created = await createPost({
           post_type: mode,
@@ -105,7 +127,12 @@ export function CreateSocialModal() {
           filter_id: filterId,
         });
         if (created) resetAndClose();
+        else setErrorMsg("Could not publish your post. Check the error message and try again.");
       }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not publish post.";
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setPublishing(false);
     }
@@ -156,17 +183,57 @@ export function CreateSocialModal() {
           <button
             type="button"
             onClick={handlePublish}
-            disabled={publishing || mediaItems.length === 0}
-            className="h-9 px-4 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+            disabled={publishing || uploading || !canShare}
+            className="h-9 px-4 rounded-lg bg-white text-black text-xs font-semibold hover:bg-zinc-200 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
           >
+            {publishing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
             {publishing ? "Sharing..." : "Share"}
           </button>
         </div>
 
+        {/* Inline Error Banner */}
+        {errorMsg && (
+          <div
+            role="alert"
+            className="px-4 py-2.5 bg-red-500/15 border-b border-red-500/30 text-xs text-red-200 flex items-center gap-2 shrink-0"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+            <span className="flex-1 min-w-0">{errorMsg}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMsg(null)}
+              aria-label="Dismiss error"
+              className="text-red-300/70 hover:text-red-100"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-[1.2fr_1fr]">
           {/* Media Preview Column */}
-          <div className="relative bg-black flex flex-col items-center justify-center min-h-[300px] md:min-h-[540px] border-b md:border-b-0 md:border-r border-white/10">
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              void handleFilesSelected(e.dataTransfer.files);
+            }}
+            className={`relative bg-black flex flex-col items-center justify-center min-h-[300px] md:min-h-[540px] border-b md:border-b-0 md:border-r transition-colors ${
+              dragging ? "border-white/70 bg-white/[0.04]" : "border-white/10"
+            }`}
+          >
+            {uploading && (
+              <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex flex-col items-center justify-center gap-2 text-white">
+                <Loader2 className="w-7 h-7 animate-spin" />
+                <span className="text-xs font-medium text-white/80">Preparing media...</span>
+              </div>
+            )}
             {currentMedia ? (
               <>
                 {currentMedia.type === "video" ? (

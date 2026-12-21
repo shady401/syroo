@@ -153,13 +153,21 @@ export function ExploreView({
                 aria-label={`Open post by ${profilesById[post.author_id]?.username || "member"}`}
                 className="group relative aspect-square overflow-hidden bg-zinc-950 rounded-sm md:rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                <img
-                  src={cover?.url}
-                  alt={cover?.alt || post.caption || "Explore post"}
-                  referrerPolicy="no-referrer"
-                  style={{ filter: getFilterCss(post.filter_id) }}
-                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                />
+                {cover ? (
+                  <img
+                    src={cover.url}
+                    alt={cover.alt || post.caption || "Explore post"}
+                    referrerPolicy="no-referrer"
+                    style={{ filter: getFilterCss(post.filter_id) }}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
+                    <p className="text-xs text-white/85 line-clamp-5 leading-relaxed">
+                      {post.caption}
+                    </p>
+                  </div>
+                )}
                 {post.post_type === "reel" ? (
                   <Clapperboard className="w-4 h-4 text-white drop-shadow absolute top-2 right-2" />
                 ) : post.media_items.length > 1 ? (

@@ -11,8 +11,8 @@ import { SettingsSkeleton } from "@/components/ChatSkeleton";
 import { isApprovedProfile } from "@/lib/chatLogic";
 import { PWAInstallCard } from "@/components/pwa/PWAInstallCard";
 import { NotificationSettingsCard } from "@/components/notifications/NotificationSettingsCard";
+import { AppShell } from "@/components/layout/AppShell";
 import {
-  ArrowLeft,
   Camera,
   Check,
   Loader2,
@@ -22,10 +22,7 @@ import {
   EyeOff,
   Shuffle,
   Sparkles,
-  MessageSquare,
-  Users,
   Shield,
-  Settings as SettingsIcon,
 } from "lucide-react";
 
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
@@ -457,34 +454,34 @@ const Settings = () => {
   };
 
   return (
-    <div className="flex flex-col h-[100dvh] w-full bg-black text-white overflow-hidden">
-      {/* Top Navbar (Always pinned on PC & Mobile) */}
-      <header className="shrink-0 h-14 border-b border-white/10 bg-[#050505]/95 backdrop-blur-md z-30">
-        <div className="w-full h-full px-3.5 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
+    <AppShell activeNav="settings" fullHeight>
+      {/* Top Navbar */}
+      <header className="shrink-0 h-14 border-b border-white/[0.08] bg-[#050505]/95 backdrop-blur-md z-30">
+        <div className="w-full h-full px-4 sm:px-6 flex items-center justify-between gap-3">
+          <span className="font-syne text-base font-bold tracking-tight text-white truncate">
+            Settings
+          </span>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {profile.is_admin && (
+              <button
+                type="button"
+                onClick={() => navigate("/admin")}
+                className="md:hidden inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>Admin</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => navigate("/chats")}
-              aria-label="Back to Chat"
-              className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              onClick={onSignOutClick}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Back to Chat</span>
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
             </button>
-            <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md shrink-0 ml-0.5" />
-            <span className="font-syne text-sm font-bold tracking-tight text-white">Syroo</span>
-            <span className="text-neutral-600 select-none" aria-hidden="true">/</span>
-            <span className="text-xs sm:text-sm font-medium text-neutral-300 truncate">Settings</span>
           </div>
-
-          <button
-            type="button"
-            onClick={onSignOutClick}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-white/15 text-xs font-medium text-neutral-300 hover:text-red-400 hover:border-red-500/40 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
         </div>
       </header>
 
@@ -518,7 +515,7 @@ const Settings = () => {
       {/* Body Wrapper (Desktop Sidebar + Scrollable Content) */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Sidebar Panel (PC / Desktop) */}
-        <aside className="hidden md:flex w-64 lg:w-72 shrink-0 border-r border-white/10 bg-[#050505] flex-col justify-between p-6 overflow-y-auto">
+        <aside className="hidden md:flex w-52 lg:w-56 shrink-0 border-r border-white/[0.08] bg-[#050505] flex-col justify-between p-4 overflow-y-auto">
           <div className="space-y-6">
             {/* Compact User Identity */}
             <div className="flex items-center gap-3 pb-5 border-b border-white/10">
@@ -559,7 +556,7 @@ const Settings = () => {
 
         {/* Scrollable Main Content */}
         <div className="flex-1 overflow-y-auto min-w-0">
-          <main className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 pb-10">
+          <main className="w-full max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10 pb-24 md:pb-10">
           {/* Page Heading */}
           <div className="pb-8 border-b border-white/10">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
@@ -990,51 +987,7 @@ const Settings = () => {
         </main>
         </div>
       </div>
-
-      {/* Mobile Bottom Navigation Bar (Always pinned on Mobile) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden shrink-0 h-14 bg-[#050505]/95 backdrop-blur-md border-t border-white/10 flex items-center justify-around px-2 z-30"
-      >
-        <button
-          type="button"
-          onClick={() => navigate("/chats")}
-          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
-        >
-          <MessageSquare className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Chats</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => navigate("/chats?tab=people")}
-          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
-        >
-          <Users className="w-5 h-5" />
-          <span className="text-[10px] font-medium">People</span>
-        </button>
-
-        {profile.is_admin && (
-          <button
-            type="button"
-            onClick={() => navigate("/admin")}
-            className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white/50 hover:text-white transition-colors"
-          >
-            <Shield className="w-5 h-5" />
-            <span className="text-[10px] font-medium">Admin</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          aria-current="page"
-          className="flex flex-col items-center justify-center gap-0.5 min-w-[60px] h-11 rounded-lg text-white transition-colors"
-        >
-          <SettingsIcon className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Settings</span>
-        </button>
-      </nav>
-    </div>
+    </AppShell>
   );
 };
 

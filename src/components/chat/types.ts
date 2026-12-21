@@ -90,6 +90,7 @@ export interface ChatBoxProps {
   onProfileUpdated: (profile: UserProfile) => void;
   onLogout: () => void;
   onBanned?: (info: { reason?: string; banned_by?: string }) => void;
+  onMobileViewChange?: (view: "list" | "chat") => void;
 }
 
 export interface GameSession {

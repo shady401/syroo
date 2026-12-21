@@ -49,7 +49,7 @@ export function loadLocalSocialStore(): SocialStoreState {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SocialStoreState>;
       if (parsed && Array.isArray(parsed.posts)) {
-        return {
+        const loaded: SocialStoreState = {
           posts: parsed.posts,
           likes: Array.isArray(parsed.likes) ? parsed.likes : [],
           comments: Array.isArray(parsed.comments) ? parsed.comments : [],
@@ -61,24 +61,64 @@ export function loadLocalSocialStore(): SocialStoreState {
           notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
           profileExtras: Array.isArray(parsed.profileExtras) ? parsed.profileExtras : [],
         };
+        if (memorySocialFallback && memorySocialFallback.posts.length > loaded.posts.length) {
+          return memorySocialFallback;
+        }
+        return loaded;
       }
     }
   } catch {
-    // ignore storage errors
+    if (memorySocialFallback) return memorySocialFallback;
   }
+  if (memorySocialFallback) return memorySocialFallback;
   const seeded = createSeededSocialStore();
   saveLocalSocialStore(seeded);
   return seeded;
 }
 
-function saveLocalSocialStore(store: SocialStoreState): void {
+let memorySocialFallback: SocialStoreState | null = null;
+
+function saveLocalSocialStore(store: SocialStoreState, throwOnQuota = false): void {
+  memorySocialFallback = store;
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(LOCAL_STORE_KEY, JSON.stringify(store));
     window.dispatchEvent(new Event(LOCAL_CHANGE_EVENT));
-  } catch {
-    // ignore quota errors
+  } catch (err) {
+    window.dispatchEvent(new Event(LOCAL_CHANGE_EVENT));
+    if (throwOnQuota) {
+      const isQuota =
+        err instanceof DOMException &&
+        (err.name === "QuotaExceededError" || err.name === "NS_ERROR_DOM_QUOTA_REACHED");
+      throw new Error(
+        isQuota
+          ? "Storage limit reached for local preview. Try a smaller photo or remove old posts."
+          : "Could not save your post locally. Please try again."
+      );
+    }
   }
+}
+
+function formatSocialDbError(error: { code?: string; message?: string } | null | undefined, fallback: string): string {
+  const msg = error?.message || "";
+  const code = error?.code || "";
+  if (
+    code === "PGRST205" ||
+    /relation .* does not exist/i.test(msg) ||
+    /could not find the table/i.test(msg)
+  ) {
+    return "Social tables aren't set up in Supabase yet. Run the latest database migration to enable posting.";
+  }
+  if (code === "42501" || /row-level security/i.test(msg) || /permission denied/i.test(msg)) {
+    return "Permission denied. Make sure you're signed in and your account is approved to post.";
+  }
+  if (code === "23503") {
+    return "Account profile not found. Please sign out and sign back in.";
+  }
+  if (/payload too large|request entity too large/i.test(msg)) {
+    return "Media file is too large to post. Try a smaller image or video.";
+  }
+  return msg || fallback;
 }
 
 let localBc: BroadcastChannel | null = null;
@@ -178,9 +218,45 @@ export function emitSocialSync(
   });
 }
 
+const MAX_LOCAL_VIDEO_BYTES = 3.2 * 1024 * 1024;
+const MAX_UPLOAD_VIDEO_BYTES = 25 * 1024 * 1024;
+
+function inferMediaMeta(file: File): { type: "image" | "video"; mime: string; ext: string } {
+  const rawExt = (file.name.split(".").pop() || "").toLowerCase();
+  const isVideo =
+    file.type.startsWith("video/") ||
+    ["mp4", "mov", "webm", "m4v", "ogv"].includes(rawExt);
+  if (isVideo) {
+    return {
+      type: "video",
+      mime: file.type || (rawExt === "webm" ? "video/webm" : rawExt === "mov" ? "video/quicktime" : "video/mp4"),
+      ext: rawExt || "mp4",
+    };
+  }
+  return {
+    type: "image",
+    mime: file.type || (rawExt === "png" ? "image/png" : rawExt === "webp" ? "image/webp" : "image/jpeg"),
+    ext: rawExt || "jpg",
+  };
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const [header, base64] = dataUrl.split(",");
+  const mimeMatch = header.match(/data:([^;]+)/);
+  const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+  const bin = atob(base64 || "");
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
 // Convert uploaded File to compressed data URL for safe local preview or fallback
-export async function fileToOptimizedDataUrl(file: File, maxDim = 1280, quality = 0.82): Promise<string> {
-  if (file.type.startsWith("video/")) {
+export async function fileToOptimizedDataUrl(file: File, maxDim = 1080, quality = 0.78): Promise<string> {
+  const { type } = inferMediaMeta(file);
+  if (type === "video") {
+    if (file.size > MAX_LOCAL_VIDEO_BYTES) {
+      throw new Error("Video is too large (max 3 MB in local preview). Choose a shorter clip or connect Supabase storage.");
+    }
     return await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result || ""));
@@ -192,6 +268,7 @@ export async function fileToOptimizedDataUrl(file: File, maxDim = 1280, quality 
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
+      const rawUrl = String(reader.result || "");
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
@@ -202,14 +279,14 @@ export async function fileToOptimizedDataUrl(file: File, maxDim = 1280, quality 
         canvas.height = h;
         const ctx = canvas.getContext("2d");
         if (!ctx) {
-          resolve(String(reader.result || ""));
+          resolve(rawUrl);
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL("image/jpeg", quality));
       };
-      img.onerror = () => resolve(String(reader.result || ""));
-      img.src = String(reader.result || "");
+      img.onerror = () => reject(new Error("Could not read this image format. Try JPG, PNG, or WebP."));
+      img.src = rawUrl;
     };
     reader.onerror = () => reject(new Error("Could not read image file."));
     reader.readAsDataURL(file);
@@ -217,21 +294,61 @@ export async function fileToOptimizedDataUrl(file: File, maxDim = 1280, quality 
 }
 
 export async function uploadSocialMedia(file: File, userId: string): Promise<{ url: string; type: "image" | "video" }> {
-  const type: "image" | "video" = file.type.startsWith("video/") ? "video" : "image";
-  if (isSupabaseConfigured) {
+  const { type, mime, ext } = inferMediaMeta(file);
+
+  if (type === "video" && file.size > MAX_UPLOAD_VIDEO_BYTES) {
+    throw new Error("Video is too large (max 25 MB). Please choose a smaller clip.");
+  }
+
+  // Compress images before uploading so posting is fast and stays under storage/DB limits
+  let uploadBody: Blob | File = file;
+  let uploadMime = mime;
+  let uploadExt = ext;
+  let compressedDataUrl: string | null = null;
+
+  if (type === "image") {
     try {
-      const ext = (file.name.split(".").pop() || (type === "video" ? "mp4" : "jpg")).toLowerCase();
-      const path = `social/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-      const { error } = await supabase.storage
-        .from("chat-media")
-        .upload(path, file, { contentType: file.type, upsert: false });
-      if (!error) {
-        const { data } = supabase.storage.from("chat-media").getPublicUrl(path);
-        if (data?.publicUrl) return { url: data.publicUrl, type };
-      }
+      compressedDataUrl = await fileToOptimizedDataUrl(file, isSupabaseConfigured ? 1280 : 960, isSupabaseConfigured ? 0.82 : 0.72);
+      uploadBody = dataUrlToBlob(compressedDataUrl);
+      uploadMime = "image/jpeg";
+      uploadExt = "jpg";
     } catch {
-      // Fall through to compressed data URL
+      // Keep original file if canvas compression fails (e.g. animated GIF)
+      uploadBody = file;
     }
+  }
+
+  if (isSupabaseConfigured) {
+    const primaryBucket = type === "video" ? "chat-files" : "chat-images";
+    const fallbackBucket = type === "video" ? "chat-images" : "chat-files";
+    const path = `social/${userId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${uploadExt}`;
+
+    for (const bucket of [primaryBucket, fallbackBucket]) {
+      try {
+        const { error } = await supabase.storage
+          .from(bucket)
+          .upload(path, uploadBody, { contentType: uploadMime, upsert: false });
+        if (!error) {
+          const { data } = supabase.storage.from(bucket).getPublicUrl(path);
+          if (data?.publicUrl) return { url: data.publicUrl, type };
+        } else {
+          console.warn(`[social] Storage upload to ${bucket} failed:`, error.message);
+        }
+      } catch (err) {
+        console.warn(`[social] Storage upload error on ${bucket}:`, err);
+      }
+    }
+
+    // If image upload failed and we have a small compressed JPEG, allow inline fallback
+    if (type === "image" && compressedDataUrl && compressedDataUrl.length < 450_000) {
+      return { url: compressedDataUrl, type };
+    }
+    throw new Error("Could not upload media to storage. Please check storage permissions or try a smaller file.");
+  }
+
+  if (type === "image") {
+    const url = compressedDataUrl || (await fileToOptimizedDataUrl(file, 960, 0.72));
+    return { url, type };
   }
   const url = await fileToOptimizedDataUrl(file);
   return { url, type };
@@ -367,8 +484,8 @@ export async function createSocialPost(
 
   if (!isSupabaseConfigured) {
     const store = loadLocalSocialStore();
-    store.posts = [post, ...store.posts];
-    saveLocalSocialStore(store);
+    const nextStore = { ...store, posts: [post, ...store.posts] };
+    saveLocalSocialStore(nextStore, true);
   } else {
     const { data, error } = await db
       .from("social_posts")
@@ -386,7 +503,10 @@ export async function createSocialPost(
       })
       .select("*")
       .single();
-    if (error) throw new Error(error.message);
+    if (error) {
+      console.error("[social] createSocialPost failed:", error);
+      throw new Error(formatSocialDbError(error, "Could not publish post."));
+    }
     if (data) Object.assign(post, data);
   }
 
@@ -611,8 +731,8 @@ export async function createSocialStory(authorId: string, input: CreateStoryInpu
 
   if (!isSupabaseConfigured) {
     const store = loadLocalSocialStore();
-    store.stories = [story, ...store.stories];
-    saveLocalSocialStore(store);
+    const nextStore = { ...store, stories: [story, ...store.stories] };
+    saveLocalSocialStore(nextStore, true);
   } else {
     const { data, error } = await db
       .from("social_stories")
@@ -627,7 +747,10 @@ export async function createSocialStory(authorId: string, input: CreateStoryInpu
       })
       .select("*")
       .single();
-    if (error) throw new Error(error.message);
+    if (error) {
+      console.error("[social] createSocialStory failed:", error);
+      throw new Error(formatSocialDbError(error, "Could not post story."));
+    }
     if (data) Object.assign(story, data);
   }
   emitSocialSync(authorId, "story");

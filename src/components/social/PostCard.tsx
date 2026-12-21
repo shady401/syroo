@@ -188,44 +188,45 @@ export function PostCard({
       </div>
 
       {/* Media Surface */}
-      <div
-        onClick={handleMediaTap}
-        className={`relative w-full overflow-hidden rounded-lg bg-zinc-950 border border-white/[0.06] select-none ${
-          post.post_type === "reel" ? "aspect-[4/5] max-h-[600px]" : "aspect-square"
-        }`}
-      >
-        {currentMedia?.type === "video" ? (
-          <>
-            <video
+      {currentMedia ? (
+        <div
+          onClick={handleMediaTap}
+          className={`relative w-full overflow-hidden rounded-lg bg-zinc-950 border border-white/[0.06] select-none ${
+            post.post_type === "reel" ? "aspect-[4/5] max-h-[600px]" : "aspect-square"
+          }`}
+        >
+          {currentMedia.type === "video" ? (
+            <>
+              <video
+                src={currentMedia.url}
+                autoPlay
+                loop
+                muted={muted}
+                playsInline
+                style={{ filter: getFilterCss(post.filter_id) }}
+                className="w-full h-full object-cover"
+              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMuted((m) => !m);
+                }}
+                aria-label={muted ? "Unmute video" : "Mute video"}
+                className="absolute bottom-3 right-3 h-8 w-8 rounded-full bg-black/65 text-white flex items-center justify-center backdrop-blur-sm"
+              >
+                {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+            </>
+          ) : (
+            <img
               src={currentMedia.url}
-              autoPlay
-              loop
-              muted={muted}
-              playsInline
+              alt={currentMedia.alt || post.caption || "Social post"}
+              referrerPolicy="no-referrer"
               style={{ filter: getFilterCss(post.filter_id) }}
               className="w-full h-full object-cover"
             />
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setMuted((m) => !m);
-              }}
-              aria-label={muted ? "Unmute video" : "Mute video"}
-              className="absolute bottom-3 right-3 h-8 w-8 rounded-full bg-black/65 text-white flex items-center justify-center backdrop-blur-sm"
-            >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-          </>
-        ) : (
-          <img
-            src={currentMedia?.url}
-            alt={currentMedia?.alt || post.caption || "Social post"}
-            referrerPolicy="no-referrer"
-            style={{ filter: getFilterCss(post.filter_id) }}
-            className="w-full h-full object-cover"
-          />
-        )}
+          )}
 
         {/* Double-tap heart burst */}
         {heartBurst && (
@@ -281,7 +282,21 @@ export function PostCard({
             </div>
           </>
         )}
-      </div>
+        </div>
+      ) : (
+        <div
+          onClick={handleMediaTap}
+          className="relative w-full rounded-xl bg-gradient-to-br from-zinc-900/90 to-[#0a0a0e] border border-white/[0.08] px-5 py-7 select-none"
+        >
+          <p className="text-[15px] leading-relaxed text-white/90 whitespace-pre-wrap">
+            <RichCaption
+              text={post.caption}
+              onTagClick={onTagClick}
+              onMentionClick={onOpenProfile}
+            />
+          </p>
+        </div>
+      )}
 
       {/* Action Bar */}
       <div className="flex items-center justify-between pt-2.5 px-1">
@@ -336,7 +351,7 @@ export function PostCard({
           {formatCompactCount(likeCount)} {likeCount === 1 ? "like" : "likes"}
         </span>
 
-        {post.caption && (
+        {currentMedia && post.caption && (
           <p className="text-white/85 leading-relaxed">
             <button
               type="button"

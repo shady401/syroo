@@ -1,21 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import {
-  Clapperboard,
-  Compass,
-  Gamepad2,
-  Heart,
-  Home,
-  MessageSquare,
-  PlusSquare,
-  Settings,
-  Shield,
-  User,
-} from "lucide-react";
+import { Compass, Heart, PlusSquare } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocial } from "@/contexts/SocialContext";
 import { isApprovedProfile } from "@/lib/chatLogic";
 import type { SocialPost, SocialTab } from "@/lib/social/types";
+import { AppShell } from "@/components/layout/AppShell";
 import { StoriesTray } from "@/components/social/StoriesTray";
 import { StoryViewerModal } from "@/components/social/StoryViewerModal";
 import { PostCard } from "@/components/social/PostCard";
@@ -85,10 +75,7 @@ export default function Social() {
   }, [paramUsername, profilesList, profile]);
 
   const suggestedUsers = useMemo(
-    () =>
-      profilesList
-        .filter((p) => p.id !== profile?.id)
-        .slice(0, 5),
+    () => profilesList.filter((p) => p.id !== profile?.id).slice(0, 5),
     [profilesList, profile?.id]
   );
 
@@ -122,7 +109,7 @@ export default function Social() {
 
   const goTab = (tab: SocialTab) => {
     if (paramUsername) {
-      navigate(tab === "feed" ? "/social" : `/social?tab=${tab}`);
+      navigate(tab === "feed" ? "/" : `/social?tab=${tab}`);
       return;
     }
     const next = new URLSearchParams(searchParams);
@@ -145,162 +132,67 @@ export default function Social() {
     goTab("explore");
   };
 
-  const navItems: Array<{
-    id: SocialTab | "create" | "chats";
-    label: string;
-    icon: typeof Home;
-    badge?: number;
-  }> = [
-    { id: "feed", label: "Home", icon: Home },
-    { id: "explore", label: "Explore", icon: Compass },
-    { id: "reels", label: "Reels", icon: Clapperboard },
-    { id: "create", label: "Create", icon: PlusSquare },
-    { id: "activity", label: "Activity", icon: Heart, badge: unreadNotifCount },
-    { id: "profile", label: "Profile", icon: User },
-  ];
-
-  const handleNavClick = (id: SocialTab | "create" | "chats") => {
-    if (id === "create") openComposer(activeTab === "reels" ? "reel" : "post");
-    else if (id === "chats") navigate("/chats");
-    else goTab(id);
-  };
+  const mobileTitle =
+    activeTab === "feed"
+      ? "Syroo"
+      : activeTab === "explore"
+      ? "Explore"
+      : activeTab === "reels"
+      ? "Reels"
+      : activeTab === "activity"
+      ? "Activity"
+      : targetProfile?.username || "Profile";
 
   return (
-    <div className="min-h-dvh bg-[#000000] text-white flex flex-col md:flex-row">
-      {/* Desktop Left Rail */}
-      <aside className="hidden md:flex md:flex-col md:w-56 lg:w-64 shrink-0 border-r border-white/[0.08] bg-[#050505] sticky top-0 h-dvh px-3 py-5 justify-between">
-        <div className="flex flex-col gap-6">
-          <button
-            type="button"
-            onClick={() => goTab("feed")}
-            className="flex items-center gap-2.5 px-3 text-left"
-          >
-            <img src="/syroo-logo.svg" alt="Syroo" className="w-7 h-7 rounded-lg" />
-            <span className="font-syne text-lg font-bold tracking-tight text-white">
-              Syroo
-            </span>
-          </button>
-
-          <nav aria-label="Social navigation" className="flex flex-col gap-1">
-            {navItems.map(({ id, label, icon: Icon, badge }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handleNavClick(id)}
-                  className={`flex items-center gap-3.5 px-3 h-11 rounded-xl text-sm transition-colors ${
-                    active
-                      ? "bg-white/[0.09] font-semibold text-white"
-                      : "text-white/65 hover:text-white hover:bg-white/[0.05]"
-                  }`}
-                >
-                  <div className="relative">
-                    <Icon className="w-[21px] h-[21px]" />
-                    {badge && badge > 0 ? (
-                      <span className="absolute -top-1.5 -right-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
-                        {badge > 99 ? "99+" : badge}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="flex flex-col gap-1 border-t border-white/[0.08] pt-3">
-          <button
-            type="button"
-            data-testid="social-messages-btn"
-            onClick={() => navigate("/chats")}
-            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/75 hover:text-white hover:bg-white/[0.06] transition-colors"
-          >
-            <MessageSquare className="w-[19px] h-[19px]" />
-            <span>Messages</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/games")}
-            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
-          >
-            <Gamepad2 className="w-[19px] h-[19px]" />
-            <span>Games</span>
-          </button>
-          {profile.is_admin && (
-            <button
-              type="button"
-              onClick={() => navigate("/admin")}
-              className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
-            >
-              <Shield className="w-[19px] h-[19px]" />
-              <span>Admin</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => navigate("/settings")}
-            className="flex items-center gap-3.5 px-3 h-10 rounded-xl text-sm text-white/65 hover:text-white hover:bg-white/[0.05] transition-colors"
-          >
-            <Settings className="w-[19px] h-[19px]" />
-            <span>Settings</span>
-          </button>
-        </div>
-      </aside>
-
-      {/* Mobile Top Header */}
+    <AppShell activeNav={activeTab}>
+      {/* Clean Mobile Top Header (contextual secondary actions only: Explore, Create, Activity) */}
       <header className="md:hidden sticky top-0 z-30 h-12 bg-[#050505]/95 backdrop-blur-md border-b border-white/[0.08] px-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md" />
-          <span className="font-syne text-base font-bold text-white tracking-tight">
-            {activeTab === "feed"
-              ? "Syroo"
-              : activeTab === "explore"
-              ? "Explore"
-              : activeTab === "reels"
-              ? "Reels"
-              : activeTab === "activity"
-              ? "Activity"
-              : targetProfile?.username || "Profile"}
+        <div className="flex items-center gap-2 min-w-0">
+          <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md shrink-0" />
+          <span className="font-syne text-base font-bold text-white tracking-tight truncate">
+            {mobileTitle}
           </span>
         </div>
 
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => navigate("/games")}
-            aria-label="Games Hub"
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-white/80 hover:bg-white/10"
+            onClick={() => goTab("explore")}
+            aria-label="Explore"
+            className={`h-10 w-10 rounded-lg flex items-center justify-center transition-colors ${
+              activeTab === "explore" ? "text-white bg-white/10" : "text-white/75 hover:bg-white/10"
+            }`}
           >
-            <Gamepad2 className="w-5 h-5" />
+            <Compass className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => openComposer(activeTab === "reels" ? "reel" : "post")}
+            aria-label="Create post"
+            className="h-10 w-10 rounded-lg flex items-center justify-center text-white/80 hover:bg-white/10 transition-colors"
+          >
+            <PlusSquare className="w-5 h-5" />
           </button>
           <button
             type="button"
             onClick={() => goTab("activity")}
             aria-label="Activity"
-            className="relative h-9 w-9 rounded-lg flex items-center justify-center text-white/85 hover:bg-white/10"
+            className={`relative h-10 w-10 rounded-lg flex items-center justify-center transition-colors ${
+              activeTab === "activity" ? "text-white bg-white/10" : "text-white/80 hover:bg-white/10"
+            }`}
           >
             <Heart className="w-5 h-5" />
             {unreadNotifCount > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500" />
+              <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
             )}
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/chats")}
-            aria-label="Messages"
-            className="h-9 w-9 rounded-lg flex items-center justify-center text-white/90 hover:bg-white/10"
-          >
-            <MessageSquare className="w-5 h-5" />
           </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 pb-16 md:pb-8">
+      <main className="flex-1 min-w-0 pb-20 md:pb-8">
         {activeTab === "feed" && (
-          <div className="w-full max-w-5xl mx-auto px-2 sm:px-4 md:px-6 pt-3 md:pt-6 grid grid-cols-1 xl:grid-cols-[minmax(0,560px)_300px] gap-10 justify-center">
+          <div className="w-full max-w-5xl mx-auto px-2 sm:px-4 md:px-6 pt-3 md:pt-6 grid grid-cols-1 xl:grid-cols-[minmax(0,560px)_280px] gap-10 justify-center">
             <div className="w-full max-w-[560px] mx-auto flex flex-col gap-4">
               <StoriesTray onOpenStoryGroup={(uid) => setStoryAuthorId(uid)} />
 
@@ -351,22 +243,19 @@ export default function Social() {
               {suggestedUsers.length > 0 && (
                 <div className="border-t border-white/[0.08] pt-4 flex flex-col gap-3">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-white/55">Suggested for you</span>
+                    <span className="font-semibold text-white/55">People you may know</span>
                     <button
                       type="button"
                       onClick={() => goTab("explore")}
                       className="text-white/75 hover:text-white font-medium"
                     >
-                      Explore
+                      See all
                     </button>
                   </div>
                   {suggestedUsers.map((person) => {
                     const following = isFollowing(person.id);
                     return (
-                      <div
-                        key={person.id}
-                        className="flex items-center justify-between gap-3"
-                      >
+                      <div key={person.id} className="flex items-center justify-between gap-3">
                         <button
                           type="button"
                           onClick={() => openProfile(person.username)}
@@ -449,35 +338,6 @@ export default function Social() {
           ))}
       </main>
 
-      {/* Mobile Bottom Nav */}
-      <nav
-        aria-label="Mobile social navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-[#050505]/95 backdrop-blur-md border-t border-white/[0.08] flex items-center justify-around px-1 z-30"
-      >
-        {[
-          { id: "feed" as const, label: "Home", icon: Home },
-          { id: "explore" as const, label: "Explore", icon: Compass },
-          { id: "create" as const, label: "Create", icon: PlusSquare },
-          { id: "reels" as const, label: "Reels", icon: Clapperboard },
-          { id: "profile" as const, label: "Profile", icon: User },
-        ].map(({ id, label, icon: Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => handleNavClick(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 flex-1 min-w-0 h-11 rounded-lg transition-colors ${
-                active ? "text-white" : "text-white/45"
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[10px] font-medium truncate">{label}</span>
-            </button>
-          );
-        })}
-      </nav>
-
       {/* Overlays */}
       {storyAuthorId && storyGroups.length > 0 && (
         <StoryViewerModal
@@ -508,6 +368,6 @@ export default function Social() {
       {sharePost && (
         <ShareToChatModal post={sharePost} onClose={() => setSharePost(null)} />
       )}
-    </div>
+    </AppShell>
   );
 }

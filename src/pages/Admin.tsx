@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
 import {
-  ArrowLeft,
   Shield,
   UserCheck,
   Users,
@@ -27,6 +26,7 @@ import { supabase, isSupabaseConfigured } from "@/integrations/supabase/client";
 import { AdminSkeleton } from "@/components/ChatSkeleton";
 import { UserAvatar } from "@/components/chat/UserAvatar";
 import { StorageIndicator } from "@/components/chat/MediaComponents";
+import { AppShell } from "@/components/layout/AppShell";
 import type { ApprovalStatus, UserProfile } from "@/components/chat/types";
 import { isApprovedProfile, isPendingProfile, isRejectedProfile } from "@/lib/chatLogic";
 import {
@@ -409,29 +409,13 @@ const Admin = () => {
   ];
 
   return (
-    <div className="min-h-[100dvh] bg-black text-white flex flex-col">
+    <AppShell activeNav="admin">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 h-14 bg-[#050505]/95 backdrop-blur-md border-b border-white/10 px-3 sm:px-6 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => navigate("/chats")}
-            className="h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-white flex items-center gap-1.5 transition-colors shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Back to Chat</span>
-          </button>
-
-          <div className="flex items-center gap-2 min-w-0 pl-1">
-            <img src="/syroo-logo.svg" alt="Syroo" className="w-6 h-6 rounded-md shrink-0" />
-            <span className="font-syne text-sm sm:text-base font-bold tracking-tight text-white truncate">
-              Syroo
-            </span>
-            <span className="text-white/30 text-sm">/</span>
-            <span className="text-xs sm:text-sm font-medium text-white/75 truncate">
-              Admin Console
-            </span>
-          </div>
+      <header className="sticky top-0 z-30 h-14 bg-[#050505]/95 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-syne text-base font-bold tracking-tight text-white truncate">
+            Admin Console
+          </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -487,10 +471,10 @@ const Admin = () => {
       {/* Main Split Workspace */}
       <div className="flex flex-1 min-h-0">
         {/* Desktop Sidebar */}
-        <aside className="hidden md:flex flex-col w-60 shrink-0 bg-[#050505] border-r border-white/10 p-3 gap-1">
+        <aside className="hidden md:flex flex-col w-52 shrink-0 bg-[#050505] border-r border-white/[0.08] p-3 gap-1">
           <div className="px-3 py-2.5 mb-1 flex items-center gap-2 text-xs text-white/50">
             <Shield className="w-4 h-4 text-white" />
-            <span className="font-medium text-white/80">Founder Controls</span>
+            <span className="font-medium text-white/80">Controls</span>
           </div>
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -525,7 +509,7 @@ const Admin = () => {
         </aside>
 
         {/* Main Content */}
-        <main className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-8 py-6">
+        <main className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-8 py-6 pb-20 md:pb-8">
           <div className="max-w-4xl mx-auto space-y-6">
             {/* Summary Metrics Strip */}
             <section className="grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Workspace metrics">
@@ -868,7 +852,7 @@ const Admin = () => {
           </div>
         </main>
       </div>
-    </div>
+    </AppShell>
   );
 };
 

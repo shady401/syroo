@@ -109,13 +109,19 @@ export function PostDetailModal({
               style={{ filter: getFilterCss(post.filter_id) }}
               className="w-full h-full object-contain"
             />
-          ) : (
+          ) : currentMedia ? (
             <img
-              src={currentMedia?.url}
-              alt={currentMedia?.alt || post.caption || "Post"}
+              src={currentMedia.url}
+              alt={currentMedia.alt || post.caption || "Post"}
               style={{ filter: getFilterCss(post.filter_id) }}
               className="w-full h-full object-contain"
             />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center p-10 bg-gradient-to-br from-zinc-900 to-black text-center">
+              <p className="text-lg sm:text-xl font-medium text-white/90 leading-relaxed max-w-md whitespace-pre-wrap">
+                {post.caption}
+              </p>
+            </div>
           )}
 
           {post.media_items.length > 1 && (

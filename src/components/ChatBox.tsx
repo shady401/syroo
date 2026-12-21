@@ -128,7 +128,7 @@ const PinReplyThumb = ({ url }: { url: string }) => {
 };
 
 // ─── Main ChatBox ─────────────────────────────────────────────────────────────
-const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
+const ChatBox = ({ profile, onLogout, onBanned, onMobileViewChange }: ChatBoxProps) => {
   const navigate = useNavigate();
   const userId = profile.id;
   const userDisplayName = profile.username;
@@ -176,6 +176,9 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   const [sidebarSearch, setSidebarSearch] = useState("");
   const [sidebarFilter, setSidebarFilter] = useState<ConversationFilter>("all");
   const [mobileView, setMobileView] = useState<"list" | "chat">("list");
+  useEffect(() => {
+    onMobileViewChange?.(mobileView);
+  }, [mobileView, onMobileViewChange]);
   const [mobileTab, setMobileTab] = useState<"chats" | "people">(() =>
     new URLSearchParams(window.location.search).get("tab") === "people" ? "people" : "chats"
   );
@@ -4706,7 +4709,7 @@ const ChatBox = ({ profile, onLogout, onBanned }: ChatBoxProps) => {
   );
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-background relative" onDrop={handleDrop} onDragOver={handleDragOver}>
+    <div className="flex h-full w-full overflow-hidden bg-background relative" onDrop={handleDrop} onDragOver={handleDragOver}>
       <div className="seamless-pattern" style={{ zIndex: 0 }} />
 
       {mediaViewer && (

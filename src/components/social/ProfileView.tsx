@@ -11,6 +11,8 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  Settings,
+  Shield,
   Tag,
   X,
 } from "lucide-react";
@@ -158,11 +160,11 @@ export function ProfileView({
             </div>
 
             {isOwn ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={openEditModal}
-                  className="h-9 px-4 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                  className="h-9 px-3.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Pencil className="w-3.5 h-3.5" />
                   Edit profile
@@ -170,10 +172,30 @@ export function ProfileView({
                 <button
                   type="button"
                   onClick={() => openComposer("post")}
-                  className="h-9 px-4 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                  className="h-9 px-3.5 rounded-lg bg-white text-black hover:bg-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   New post
+                </button>
+                {me?.is_admin && (
+                  <button
+                    type="button"
+                    onClick={() => navigate("/admin")}
+                    aria-label="Admin Console"
+                    title="Admin Console"
+                    className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-white/15 text-white/85 flex items-center justify-center transition-colors md:hidden"
+                  >
+                    <Shield className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => navigate("/settings")}
+                  aria-label="Settings"
+                  title="Settings"
+                  className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-white/15 text-white/85 flex items-center justify-center transition-colors md:hidden"
+                >
+                  <Settings className="w-4 h-4" />
                 </button>
               </div>
             ) : (
@@ -330,12 +352,20 @@ export function ProfileView({
                 onClick={() => onOpenDetail(post)}
                 className="group relative aspect-square overflow-hidden bg-zinc-950 rounded-sm md:rounded-md"
               >
-                <img
-                  src={cover?.url}
-                  alt={cover?.alt || post.caption || "Post"}
-                  style={{ filter: getFilterCss(post.filter_id) }}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
+                {cover ? (
+                  <img
+                    src={cover.url}
+                    alt={cover.alt || post.caption || "Post"}
+                    style={{ filter: getFilterCss(post.filter_id) }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center p-3 bg-gradient-to-br from-zinc-900 to-[#0a0a0e] text-center">
+                    <p className="text-xs text-white/85 line-clamp-5 leading-relaxed">
+                      {post.caption}
+                    </p>
+                  </div>
+                )}
                 {post.post_type === "reel" ? (
                   <Clapperboard className="w-4 h-4 text-white absolute top-2 right-2 drop-shadow" />
                 ) : post.media_items.length > 1 ? (

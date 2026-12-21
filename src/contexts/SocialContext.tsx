@@ -267,10 +267,13 @@ export function SocialProvider({ children }: { children: ReactNode }) {
 
   const createPost = useCallback(
     async (input: CreatePostInput) => {
-      if (!userId) return null;
+      if (!userId) {
+        toast.error("Please sign in to post.");
+        return null;
+      }
       try {
         const created = await createSocialPost(userId, input, usernameToId);
-        await refreshAll();
+        setPosts((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
         toast.success(input.post_type === "reel" ? "Reel published" : "Post shared");
         return created;
       } catch (err) {
@@ -278,7 +281,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         return null;
       }
     },
-    [userId, usernameToId, refreshAll]
+    [userId, usernameToId]
   );
 
   const deletePost = useCallback(

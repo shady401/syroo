@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { Navigate } from "react-router-dom";
 import ChatBox from "@/components/ChatBox";
 import BannedPage from "@/components/BannedPage";
 import PendingApprovalPage from "@/components/PendingApprovalPage";
 import { ChatSkeleton } from "@/components/ChatSkeleton";
+import { AppShell } from "@/components/layout/AppShell";
 import { useAuth } from "@/contexts/AuthContext";
 import { isApprovedProfile } from "@/lib/chatLogic";
 
@@ -18,6 +20,7 @@ const Index = () => {
     handleLogout,
     handleBanned,
   } = useAuth();
+  const [mobileView, setMobileView] = useState<"list" | "chat">("list");
 
   if (loading) {
     return <ChatSkeleton />;
@@ -49,12 +52,15 @@ const Index = () => {
   }
 
   return (
-    <ChatBox
-      profile={profile}
-      onProfileUpdated={setProfile}
-      onLogout={handleLogout}
-      onBanned={handleBanned}
-    />
+    <AppShell activeNav="messages" fullHeight hideMobileNav={mobileView === "chat"}>
+      <ChatBox
+        profile={profile}
+        onProfileUpdated={setProfile}
+        onLogout={handleLogout}
+        onBanned={handleBanned}
+        onMobileViewChange={setMobileView}
+      />
+    </AppShell>
   );
 };
 
