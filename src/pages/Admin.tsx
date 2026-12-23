@@ -21,6 +21,7 @@ import {
   LogOut,
   Clock,
   Clapperboard,
+  Flag,
 } from "lucide-react";
 import { format } from "date-fns";
 import { useAuth } from "@/contexts/AuthContext";
@@ -44,12 +45,14 @@ import {
   demoSetApprovalStatus,
   demoSetModeratorStatus,
 } from "@/lib/demoStore";
+import { appendAuditLog } from "@/lib/safety/safetyStore";
 import { toast } from "@/hooks/use-toast";
 import { AdminGamesPanel } from "@/components/games/AdminGamesPanel";
 import { InstagramFeedAdminPanel } from "@/components/admin/InstagramFeedAdminPanel";
 import { CuratedReelsAdminPanel } from "@/components/admin/CuratedReelsAdminPanel";
+import { ReportsAndAuditPanel } from "@/components/admin/ReportsAndAuditPanel";
 
-type AdminSection = "approvals" | "members" | "instagram" | "games" | "storage";
+type AdminSection = "approvals" | "members" | "reports" | "instagram" | "games" | "storage";
 type ApprovalFilter = "pending" | "approved" | "rejected" | "all";
 
 const Admin = () => {
@@ -62,7 +65,12 @@ const Admin = () => {
 
   const sectionParam = searchParams.get("section") as AdminSection | null;
   const resolveInitialSection = (): AdminSection => {
-    if (sectionParam === "approvals" || sectionParam === "members" || sectionParam === "instagram") {
+    if (
+      sectionParam === "approvals" ||
+      sectionParam === "members" ||
+      sectionParam === "reports" ||
+      sectionParam === "instagram"
+    ) {
       return sectionParam;
     }
     if ((sectionParam === "games" || sectionParam === "storage") && isAdmin) {
@@ -77,7 +85,12 @@ const Admin = () => {
 
   useEffect(() => {
     if (!sectionParam) return;
-    if (sectionParam === "approvals" || sectionParam === "members" || sectionParam === "instagram") {
+    if (
+      sectionParam === "approvals" ||
+      sectionParam === "members" ||
+      sectionParam === "reports" ||
+      sectionParam === "instagram"
+    ) {
       setActiveSection(sectionParam);
     } else if ((sectionParam === "games" || sectionParam === "storage") && isAdmin) {
       setActiveSection(sectionParam);
@@ -247,6 +260,15 @@ const Admin = () => {
     try {
       if (!isSupabaseConfigured) {
         demoSetApprovalStatus(target.id, status);
+        if (profile) {
+          appendAuditLog({
+            actorId: profile.id,
+            actorUsername: profile.username,
+            action: `account_${status}`,
+            target: `@${target.username}`,
+            details: `Changed approval status to ${status}`,
+          });
+        }
         void loadData();
         toast({
           title: status === "approved" ? "Account approved" : "Account rejected",
@@ -283,6 +305,15 @@ const Admin = () => {
     try {
       if (!isSupabaseConfigured) {
         demoSetModeratorStatus(target.id, next);
+        if (profile) {
+          appendAuditLog({
+            actorId: profile.id,
+            actorUsername: profile.username,
+            action: next ? "moderator_promoted" : "moderator_removed",
+            target: `@${target.username}`,
+            details: next ? "Granted moderator permissions" : "Removed moderator permissions",
+          });
+        }
         void loadData();
         toast({
           title: next ? `Promoted @${target.username}` : `Removed moderator role`,
@@ -329,6 +360,13 @@ const Admin = () => {
           ? Array.from(new Set([...store.mutedUsernames, key]))
           : store.mutedUsernames.filter((u) => u.toLowerCase() !== key);
         saveDemoStore(store);
+        appendAuditLog({
+          actorId: profile.id,
+          actorUsername: profile.username,
+          action: shouldMute ? "member_muted" : "member_unmuted",
+          target: `@${target.username}`,
+          details: shouldMute ? "Muted member in chat" : "Unmuted member in chat",
+        });
         void loadData();
         toast({ title: shouldMute ? `Muted @${target.username}` : `Unmuted @${target.username}` });
         return;
@@ -379,6 +417,13 @@ const Admin = () => {
           delete store.bannedUsers[key];
         }
         saveDemoStore(store);
+        appendAuditLog({
+          actorId: profile.id,
+          actorUsername: profile.username,
+          action: shouldBan ? "member_banned" : "member_unbanned",
+          target: `@${target.username}`,
+          details: shouldBan ? (isAdmin ? "Banned by admin" : "Banned by moderator") : "Restored account access",
+        });
         void loadData();
         toast({ title: shouldBan ? `Banned @${target.username}` : `Unbanned @${target.username}` });
         return;
@@ -473,6 +518,7 @@ const Admin = () => {
   const navItems: Array<{ id: AdminSection; label: string; icon: typeof UserCheck; count?: number }> = [
     { id: "approvals", label: "Approvals", icon: UserCheck, count: pendingAccounts.length },
     { id: "members", label: "Members", icon: Users, count: approvedAccounts.length },
+    { id: "reports", label: "Reports & Logs", icon: Flag },
     { id: "instagram", label: "Reels Feed", icon: Clapperboard },
     ...(isAdmin
       ? [
@@ -543,7 +589,7 @@ const Admin = () => {
                   active ? "bg-white text-black font-semibold" : "text-white/60 hover:text-white"
                 }`}
               >
-                <span>{item.id === "instagram" ? "Reels" : item.id === "storage" ? "Storage" : item.id === "games" ? "Games" : item.label}</span>
+                <span>{item.id === "instagram" ? "Reels" : item.id === "storage" ? "Storage" : item.id === "games" ? "Games" : item.id === "reports" ? "Reports" : item.label}</span>
                 {item.id === "approvals" && (item.count ?? 0) > 0 && (
                   <span
                     className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center tabular-nums ${
@@ -980,6 +1026,17 @@ const Admin = () => {
                   })}
                 </div>
               </section>
+            )}
+
+            {activeSection === "reports" && (
+              <ReportsAndAuditPanel
+                actorId={profile.id}
+                actorUsername={profile.username}
+                totalMembers={profiles.length}
+                onlineMembers={onlineUserIds.size}
+                pendingCount={pendingAccounts.length}
+                bannedCount={bannedUsers.size}
+              />
             )}
           </div>
         </main>

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { AVATAR_STYLES, getRandomAvatarUrl, getSuggestedAvatarList } from "@/lib/avatarApi";
@@ -11,6 +11,21 @@ import { SettingsSkeleton } from "@/components/ChatSkeleton";
 import { getProfileRoleLabel, isApprovedProfile } from "@/lib/chatLogic";
 import { PWAInstallCard } from "@/components/pwa/PWAInstallCard";
 import { NotificationSettingsCard } from "@/components/notifications/NotificationSettingsCard";
+import { AppearanceSettingsCard } from "@/components/settings/AppearanceSettingsCard";
+import { PrivacyAndSafetyCard } from "@/components/settings/PrivacyAndSafetyCard";
+import {
+  createDefaultPreferences,
+  loadUserPreferences,
+  saveUserPreferences,
+  type SyrooUserPreferences,
+} from "@/lib/preferences/userPreferences";
+import {
+  getBlockedIdsByUser,
+  loadSafetyStore,
+  subscribeSafetyStore,
+  toggleUserBlock,
+} from "@/lib/safety/safetyStore";
+import { loadDemoStore } from "@/lib/demoStore";
 import { AppShell } from "@/components/layout/AppShell";
 import {
   Camera,
@@ -28,10 +43,19 @@ import {
 const USERNAME_REGEX = /^[a-zA-Z0-9_]{3,24}$/;
 const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
 
-type SettingsSection = "profile" | "email" | "security" | "notifications" | "app";
+type SettingsSection =
+  | "profile"
+  | "appearance"
+  | "privacy"
+  | "email"
+  | "security"
+  | "notifications"
+  | "app";
 
 const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
   { id: "profile", label: "Public Profile" },
+  { id: "appearance", label: "Appearance" },
+  { id: "privacy", label: "Privacy & Safety" },
   { id: "email", label: "Email Address" },
   { id: "security", label: "Password & Security" },
   { id: "notifications", label: "Notifications" },
@@ -40,9 +64,13 @@ const NAV_ITEMS: { id: SettingsSection; label: string }[] = [
 
 const Settings = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, profile, setProfile, refreshProfile, loading, isBanned, banInfo, handleLogout } = useAuth();
 
-  const [activeSection, setActiveSection] = useState<SettingsSection>("profile");
+  const [activeSection, setActiveSection] = useState<SettingsSection>(() => {
+    const param = searchParams.get("section") as SettingsSection | null;
+    return param && NAV_ITEMS.some((i) => i.id === param) ? param : "profile";
+  });
   const [fullName, setFullName] = useState(profile?.full_name || "");
   const [username, setUsername] = useState(profile?.username || "");
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || "");
@@ -63,6 +91,48 @@ const Settings = () => {
   const [profileStatus, setProfileStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [emailStatus, setEmailStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [passwordStatus, setPasswordStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
+  const [userPrefs, setUserPrefs] = useState<SyrooUserPreferences>(() => createDefaultPreferences());
+  const [blockedProfiles, setBlockedProfiles] = useState<UserProfile[]>([]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    setUserPrefs(loadUserPreferences(profile.id));
+  }, [profile?.id]);
+
+  useEffect(() => {
+    if (!profile?.id) return;
+    const syncBlocked = () => {
+      const store = loadSafetyStore();
+      const ids = getBlockedIdsByUser(store.blocks, profile.id);
+      if (ids.length === 0) {
+        setBlockedProfiles([]);
+        return;
+      }
+      const demo = loadDemoStore();
+      const matched = demo.profiles.filter((p) => ids.includes(p.id));
+      setBlockedProfiles(matched);
+    };
+    syncBlocked();
+    return subscribeSafetyStore(syncBlocked);
+  }, [profile?.id]);
+
+  useEffect(() => {
+    const param = searchParams.get("section") as SettingsSection | null;
+    if (!param || !NAV_ITEMS.some((i) => i.id === param)) return;
+    setActiveSection(param);
+    const id = `settings-${param}`;
+    const timer = window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: "auto", block: "start" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [searchParams]);
+
+  const updateUserPrefs = useCallback(
+    (updater: (prev: SyrooUserPreferences) => SyrooUserPreferences) => {
+      setUserPrefs((prev) => saveUserPreferences(updater(prev), profile?.id));
+    },
+    [profile?.id]
+  );
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -487,9 +557,11 @@ const Settings = () => {
 
       {/* Mobile Section Tabs */}
       <div className="md:hidden shrink-0 border-b border-white/10 bg-[#050505] px-3 py-2 z-20">
-        <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10 overflow-x-auto scrollbar-none">
           {([
             { id: "profile", label: "Profile" },
+            { id: "appearance", label: "Theme" },
+            { id: "privacy", label: "Privacy" },
             { id: "email", label: "Email" },
             { id: "security", label: "Security" },
             { id: "notifications", label: "Alerts" },
@@ -501,7 +573,7 @@ const Settings = () => {
                 key={item.id}
                 type="button"
                 onClick={() => jumpToSection(item.id)}
-                className={`h-8 rounded-lg text-xs font-medium transition-colors ${
+                className={`h-8 px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active ? "bg-white text-black font-semibold" : "text-white/60 hover:text-white"
                 }`}
               >
@@ -831,6 +903,41 @@ const Settings = () => {
                   </button>
                 </div>
               </form>
+            </section>
+
+            {/* Appearance & Chat Customization */}
+            <section id="settings-appearance" className="scroll-mt-20 pt-10 border-t border-white/10 space-y-5">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Appearance & Chat Themes</h2>
+                <p className="text-sm text-neutral-400 mt-1">
+                  Customize themes, bubble styles, wallpapers, accent colors, fonts, and sounds.
+                </p>
+              </div>
+              <AppearanceSettingsCard
+                appearance={userPrefs.appearance}
+                onPatch={(patch) =>
+                  updateUserPrefs((prev) => ({
+                    ...prev,
+                    appearance: { ...prev.appearance, ...patch },
+                  }))
+                }
+              />
+            </section>
+
+            {/* Privacy & Safety */}
+            <section id="settings-privacy" className="scroll-mt-20 pt-10 border-t border-white/10 space-y-5">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Privacy & Safety</h2>
+                <p className="text-sm text-neutral-400 mt-1">
+                  Control profile visibility, who can contact you, receipts, and blocked accounts.
+                </p>
+              </div>
+              <PrivacyAndSafetyCard
+                privacy={userPrefs.privacy}
+                blockedProfiles={blockedProfiles}
+                onChange={(privacy) => updateUserPrefs((prev) => ({ ...prev, privacy }))}
+                onUnblock={(targetId) => toggleUserBlock(profile.id, targetId)}
+              />
             </section>
 
             {/* Section 2: Email Address */}

@@ -1,10 +1,10 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
-import { AuthProvider } from "@/contexts/AuthContext";
+import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { CallProvider } from "@/contexts/CallContext";
 import { CallOverlay } from "@/components/calls/CallOverlay";
 import { GroupCallProvider } from "@/contexts/GroupCallContext";
@@ -16,6 +16,8 @@ import { SocialProvider } from "@/contexts/SocialContext";
 import { CreateSocialModal } from "@/components/social/CreateSocialModal";
 import { PWAProvider } from "@/contexts/PWAContext";
 import { OfflineIndicator } from "@/components/pwa/PWAInstallCard";
+import { SyrooSplash } from "@/components/layout/SyrooSplash";
+import { applyAppearanceToDocument, loadUserPreferences } from "@/lib/preferences/userPreferences";
 import { AuthSkeleton, ChatSkeleton, SettingsSkeleton, AdminSkeleton } from "@/components/ChatSkeleton";
 
 const Index = lazy(() => import("./pages/Index"));
@@ -25,9 +27,19 @@ const Admin = lazy(() => import("./pages/Admin"));
 const Games = lazy(() => import("./pages/Games"));
 const Social = lazy(() => import("./pages/Social"));
 const Download = lazy(() => import("./pages/Download"));
+const Promo = lazy(() => import("./pages/Promo"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+
+const StartupSplashGate = () => {
+  const { loading, profile } = useAuth();
+  useEffect(() => {
+    const prefs = loadUserPreferences(profile?.id);
+    applyAppearanceToDocument(prefs.appearance);
+  }, [profile?.id]);
+  return <SyrooSplash authReady={!loading} />;
+};
 
 const RouteSuspenseFallback = () => {
   const { pathname } = useLocation();
@@ -46,6 +58,7 @@ const AppRoutes = () => (
       <Route path="/profile/:username" element={<Social />} />
       <Route path="/auth" element={<Auth />} />
       <Route path="/download" element={<Download />} />
+      <Route path="/promo" element={<Promo />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/games" element={<Games />} />
       <Route path="/admin" element={<Admin />} />
@@ -61,6 +74,7 @@ const App = () => (
       <Sonner />
       <PWAProvider>
         <AuthProvider>
+          <StartupSplashGate />
           <CallProvider>
             <GroupCallProvider>
               <GamesProvider>

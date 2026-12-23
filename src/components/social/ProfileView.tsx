@@ -1,28 +1,41 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BadgeCheck,
+  Ban,
   Bookmark,
   Clapperboard,
   ExternalLink,
+  Flag,
   Grid3X3,
   Heart,
   Layers,
   MessageCircle,
   Pencil,
   Plus,
+  QrCode,
   Settings,
   Shield,
   Tag,
+  Users,
   X,
 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocial } from "@/contexts/SocialContext";
 import { formatCompactCount, getFilterCss } from "@/lib/social/helpers";
 import { isAllowedEmbedUrl } from "@/lib/social/curatedReelsHelpers";
+import {
+  computeMutualUserIds,
+  loadSafetyStore,
+  subscribeSafetyStore,
+  toggleUserBlock,
+} from "@/lib/safety/safetyStore";
+import { toast } from "@/hooks/use-toast";
 import type { SocialPost } from "@/lib/social/types";
 import type { UserProfile } from "@/components/chat/types";
 import { SocialAvatar } from "./SocialAvatar";
+import { ProfileQrModal } from "./ProfileQrModal";
+import { ReportUserModal } from "./ReportUserModal";
 
 type ProfileSubTab = "posts" | "reels" | "saved" | "tagged";
 
@@ -65,6 +78,29 @@ export function ProfileView({
   const extras = profileExtrasById[targetProfile.id];
   const storyGroup = storyGroups.find((g) => g.author_id === targetProfile.id);
   const followingMe = isFollowing(targetProfile.id);
+
+  const [qrOpen, setQrOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const syncBlocks = () => {
+      if (!me) {
+        setBlockedIds([]);
+        return;
+      }
+      const store = loadSafetyStore();
+      setBlockedIds(store.blocks.filter((b) => b.blocker_id === me.id).map((b) => b.blocked_id));
+    };
+    syncBlocks();
+    return subscribeSafetyStore(syncBlocks);
+  }, [me]);
+
+  const isBlocked = blockedIds.includes(targetProfile.id);
+  const mutualIds = useMemo(
+    () => (me && !isOwn ? computeMutualUserIds(follows, me.id, targetProfile.id) : []),
+    [follows, me, isOwn, targetProfile.id]
+  );
 
   const [bioDraft, setBioDraft] = useState(extras?.bio || "");
   const [websiteDraft, setWebsiteDraft] = useState(extras?.website || "");
@@ -178,6 +214,15 @@ export function ProfileView({
                   <Plus className="w-3.5 h-3.5" />
                   New post
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setQrOpen(true)}
+                  aria-label="Share profile QR code"
+                  title="Share QR code"
+                  className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-white/15 text-white/85 flex items-center justify-center transition-colors"
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
                 {(me?.is_admin || me?.is_moderator) && (
                   <button
                     type="button"
@@ -200,7 +245,7 @@ export function ProfileView({
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => void toggleFollow(targetProfile.id)}
@@ -219,6 +264,49 @@ export function ProfileView({
                 >
                   Message
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setQrOpen(true)}
+                  aria-label={`Share @${targetProfile.username} QR code`}
+                  title="Share QR code"
+                  className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-white/15 text-white/85 flex items-center justify-center transition-colors"
+                >
+                  <QrCode className="w-4 h-4" />
+                </button>
+                {me && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nowBlocked = toggleUserBlock(me.id, targetProfile.id);
+                        toast({
+                          title: nowBlocked ? `Blocked @${targetProfile.username}` : `Unblocked @${targetProfile.username}`,
+                          description: nowBlocked
+                            ? "You can unblock them anytime in Settings → Privacy."
+                            : "They are no longer blocked.",
+                        });
+                      }}
+                      aria-label={isBlocked ? `Unblock @${targetProfile.username}` : `Block @${targetProfile.username}`}
+                      title={isBlocked ? "Unblock user" : "Block user"}
+                      className={`h-9 w-9 rounded-lg flex items-center justify-center transition-colors ${
+                        isBlocked
+                          ? "bg-red-500/20 text-red-400 border border-red-500/35"
+                          : "bg-white/[0.07] hover:bg-white/15 text-white/75"
+                      }`}
+                    >
+                      <Ban className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportOpen(true)}
+                      aria-label={`Report @${targetProfile.username}`}
+                      title="Report user"
+                      className="h-9 w-9 rounded-lg bg-white/[0.07] hover:bg-red-500/15 hover:text-red-400 text-white/75 flex items-center justify-center transition-colors"
+                    >
+                      <Flag className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -271,6 +359,14 @@ export function ProfileView({
                 <ExternalLink className="w-3 h-3" />
                 {extras.website.replace(/^https?:\/\//, "")}
               </a>
+            )}
+            {!isOwn && mutualIds.length > 0 && (
+              <div className="flex items-center gap-1.5 text-xs text-white/55 mt-1">
+                <Users className="w-3.5 h-3.5 text-white/45" />
+                <span>
+                  {mutualIds.length} mutual connection{mutualIds.length === 1 ? "" : "s"}
+                </span>
+              </div>
             )}
           </div>
         </div>
@@ -554,6 +650,22 @@ export function ProfileView({
             </div>
           </div>
         </div>
+      )}
+
+      {qrOpen && <ProfileQrModal profile={targetProfile} onClose={() => setQrOpen(false)} />}
+
+      {reportOpen && me && (
+        <ReportUserModal
+          reporterId={me.id}
+          target={targetProfile}
+          onClose={() => setReportOpen(false)}
+          onSubmitted={() => {
+            toast({
+              title: "Report submitted",
+              description: `Moderators can review your report for @${targetProfile.username}.`,
+            });
+          }}
+        />
       )}
     </div>
   );
